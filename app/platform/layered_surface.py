@@ -33,6 +33,7 @@ import ctypes
 import logging
 import sys
 from typing import Any, Literal
+import weakref
 
 from PIL import Image
 
@@ -142,7 +143,7 @@ def ulw_composed_budget(display_px: int) -> int:
 class PremultipliedFrame:
     """Ready-to-present premultiplied BGRA pixels; carries no PIL image (one copy only)."""
 
-    __slots__ = ("size", "_ulw_premultiplied_bgra")
+    __slots__ = ("size", "_ulw_premultiplied_bgra", "__weakref__")
 
     def __init__(self, bgra: bytes, width: int, height: int) -> None:
         self.size = (int(width), int(height))
@@ -634,6 +635,8 @@ class LayeredSpriteSurface:
         self._visible = False
         self._closed = False
         self._has_frame = False
+        self._last_present_sig: tuple[int, int, int, int, int, int] | None = None
+        self._last_present_ref: weakref.ref | None = None
 
         if backend is not None:
             self._backend = backend
@@ -705,6 +708,7 @@ class LayeredSpriteSurface:
         x: int | None = None,
         y: int | None = None,
         opacity: float | None = None,
+        force: bool = False,
     ) -> None:
         """Convert RGBA PIL image to premultiplied BGRA and composite via ULW_ALPHA."""
         if self._closed:
@@ -716,12 +720,28 @@ class LayeredSpriteSurface:
         if opacity is not None:
             self._opacity = self._clamp_opacity(opacity)
 
-        bgra, w, h = premultiply_rgba_to_bgra(image)
         alpha_byte = round(self._opacity * 255.0)
+        size = getattr(image, "size", None)
+        if (
+            not force
+            and self._has_frame
+            and size is not None
+            and self._last_present_ref is not None
+            and self._last_present_ref() is image
+            and self._last_present_sig == (id(image), self._x, self._y, int(size[0]), int(size[1]), alpha_byte)
+        ):
+            return
+
+        bgra, w, h = premultiply_rgba_to_bgra(image)
         self._backend.present(self._hwnd, bgra, w, h, self._x, self._y, alpha_byte)
         self._width = w
         self._height = h
         self._has_frame = True
+        self._last_present_sig = (id(image), self._x, self._y, w, h, alpha_byte)
+        try:
+            self._last_present_ref = weakref.ref(image)
+        except TypeError:
+            self._last_present_ref = None
 
     def move(self, x: int, y: int) -> None:
         """Move the layered window without rebuilding or re-uploading the DIBSection."""
@@ -731,6 +751,9 @@ class LayeredSpriteSurface:
         self._y = int(y)
         if self._has_frame:
             self._backend.move(self._hwnd, self._x, self._y)
+            if self._last_present_sig is not None:
+                img_id, _ox, _oy, w, h, alpha_byte = self._last_present_sig
+                self._last_present_sig = (img_id, self._x, self._y, w, h, alpha_byte)
 
     def set_opacity(self, opacity: float) -> None:
         """Update BLENDFUNCTION.SourceConstantAlpha without re-uploading the DIBSection."""
@@ -747,6 +770,9 @@ class LayeredSpriteSurface:
                 self._width,
                 self._height,
             )
+            if self._last_present_sig is not None:
+                img_id, ox, oy, w, h, _old_alpha = self._last_present_sig
+                self._last_present_sig = (img_id, ox, oy, w, h, alpha_byte)
 
     def set_input_policy(self, policy: InputPolicy) -> None:
         """Switch between 'interactive' (alpha hit-tested) and 'passthrough' (WS_EX_TRANSPARENT)."""
@@ -766,6 +792,9 @@ class LayeredSpriteSurface:
         if self._closed:
             raise RuntimeError("LayeredSpriteSurface is closed")
         self._visible = bool(visible)
+        if not self._visible:
+            self._last_present_sig = None
+            self._last_present_ref = None
         if self._visible:
             self._backend.ensure_layered_style(
                 self._hwnd,
@@ -792,6 +821,8 @@ class LayeredSpriteSurface:
             return
         self._closed = True
         self._visible = False
+        self._last_present_sig = None
+        self._last_present_ref = None
         try:
             self._backend.close()
         except Exception:

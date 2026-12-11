@@ -280,6 +280,62 @@ class SettingsPanelTest(unittest.TestCase):
                     panel.close()
 
 
+    def test_reminder_entries_scale_once_and_stay_inside_their_cards_at_high_dpi(self) -> None:
+        """Regression: Canvas.scale() already scales window items, so the custom-minute
+        and custom-message entries must be design_size * ui_scale (not ui_scale²) and
+        must not cover the -5/+5/apply buttons, the card frame or the hint text."""
+        prev_scaling = self.root.tk.call("tk", "scaling")
+        self.addCleanup(self.root.tk.call, "tk", "scaling", prev_scaling)
+
+        def entry_rect(c: tk.Canvas, widget: tk.Widget) -> tuple[float, float, float, float]:
+            item = next(i for i in c.find_all()
+                        if c.type(i) == "window" and c.itemcget(i, "window") == str(widget))
+            cx, cy = c.coords(item)
+            w, h = float(c.itemcget(item, "width")), float(c.itemcget(item, "height"))
+            return cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+
+        def overlaps(a, b) -> bool:
+            return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+        for dpi in (96, 120, 144, 192):
+            self.root.tk.call("tk", "scaling", dpi / 72)
+            for lang in ("zh_TW", "ko", "en"):
+                for char_key in ("chorong", "hayoung"):
+                    with self.subTest(dpi=dpi, lang=lang, char_key=char_key):
+                        panel = SettingsPanel(
+                            self.root, lang=lang, char_key=char_key, initial_tab="reminders",
+                            state=dict(SETTINGS_DEFAULTS["appearance"], **SETTINGS_DEFAULTS["reminders"]),
+                            work_area=(0, 0, 4000, 3000),  # no fit-shrink: ui_scale == dpi/96
+                        )
+                        self.addCleanup(panel.close)
+                        c = panel.canvas
+                        c.update_idletasks()
+                        s = panel.ui_scale
+                        self.assertAlmostEqual(s, dpi / 96, places=2)
+
+                        iv = entry_rect(c, panel.interval_entry)
+                        msg = entry_rect(c, panel.msg_entry)
+                        self.assertAlmostEqual(iv[2] - iv[0], 64 * s, delta=1.5)
+                        self.assertAlmostEqual(iv[3] - iv[1], 26 * s, delta=1.5)
+                        self.assertAlmostEqual(msg[2] - msg[0], 396 * s, delta=1.5)
+                        self.assertAlmostEqual(msg[3] - msg[1], 26 * s, delta=1.5)
+
+                        for tag in ("btn_min_dec", "btn_min_inc", "btn_apply_interval"):
+                            self.assertFalse(overlaps(iv, c.bbox(tag)), (tag, iv, c.bbox(tag)))
+                        for tag in ("btn_apply_msg", "btn_msg_default"):
+                            self.assertFalse(overlaps(msg, c.bbox(tag)), (tag, msg, c.bbox(tag)))
+                        # Inside the message card (18..w-18, 396..492 design px) and above the hint.
+                        self.assertGreaterEqual(msg[0], 18 * s)
+                        self.assertLessEqual(msg[2], (panel._design_w - 18) * s)
+                        self.assertGreaterEqual(msg[1], 396 * s)
+                        self.assertLessEqual(msg[3], 492 * s)
+                        hint = next(i for i in c.find_all() if c.type(i) == "text"
+                                    and abs(c.coords(i)[1] - 480 * s) < 1 and c.coords(i)[0] < 40 * s)
+                        self.assertLessEqual(msg[3], c.bbox(hint)[1] + 1, (msg, c.bbox(hint)))
+                        # The interval entry stays within the sedentary card row.
+                        self.assertLessEqual(iv[3], 275 * s)
+                        panel.close()
+
     def test_notification_guide_opens_once_in_each_language_and_closes_with_the_panel(self) -> None:
         from app.notif_guide import GUIDE
         apps = ("LINE", "Telegram", "Teams", "Outlook", "Gmail")

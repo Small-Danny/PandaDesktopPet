@@ -168,6 +168,7 @@ class PinkContextMenu:
         self.items = list(items)
         self.on_close = on_close
         self._closed = False
+        self._focus_out_after_id: Optional[str] = None
         self._hover_idx: Optional[int] = None
         self._active_sub_idx: Optional[int] = None
         self._sub_window: Optional[tk.Toplevel] = None
@@ -820,9 +821,20 @@ class PinkContextMenu:
                     return
         except Exception:
             pass
-        self.window.after(80, self._check_outside_focus)
+        if self._focus_out_after_id is not None:
+            try:
+                self.window.after_cancel(self._focus_out_after_id)
+            except Exception:
+                pass
+            self._focus_out_after_id = None
+        try:
+            if self.window.winfo_exists():
+                self._focus_out_after_id = self.window.after(80, self._check_outside_focus)
+        except Exception:
+            self._focus_out_after_id = None
 
     def _check_outside_focus(self) -> None:
+        self._focus_out_after_id = None
         if self._closed:
             return
         try:
@@ -839,6 +851,12 @@ class PinkContextMenu:
         if self._closed:
             return
         self._closed = True
+        if self._focus_out_after_id is not None:
+            try:
+                self.window.after_cancel(self._focus_out_after_id)
+            except Exception:
+                pass
+            self._focus_out_after_id = None
         self._close_submenu()
         try:
             if self.window.winfo_exists():
@@ -929,6 +947,9 @@ class NotificationDrawerWindow:
             bd=0,
         )
         self.canvas.pack(fill="both", expand=True)
+        self.canvas.tag_bind("btn_close_drawer", "<ButtonRelease-1>", lambda _e: self.close())
+        self.canvas.tag_bind("btn_clear_drawer", "<ButtonRelease-1>", lambda _e: self.clear_drawer())
+        self.canvas.tag_bind("btn_drawer_privacy", "<ButtonRelease-1>", lambda _e: self.toggle_privacy())
 
         self._position_near_parent()
         self._render()
@@ -1108,7 +1129,6 @@ class NotificationDrawerWindow:
             tags=("btn_close_drawer",),
         )
         c.create_text(w - 36, 36, text="×", font=(fam, 9, "bold"), fill=theme["primary"], tags=("btn_close_drawer",))
-        c.tag_bind("btn_close_drawer", "<ButtonRelease-1>", lambda _e: self.close())
 
         # Body list (shows up to 6 recent cards cleanly; full count badge shown)
         if not self.items:
@@ -1202,7 +1222,6 @@ class NotificationDrawerWindow:
             justify="center",
             tags=("btn_clear_drawer",),
         )
-        c.tag_bind("btn_clear_drawer", "<ButtonRelease-1>", lambda _e: self.clear_drawer())
 
         _draw_round_rect(
             c, w // 2 + 22, h - 56, w - 20, h - 20, r=10,
@@ -1219,7 +1238,6 @@ class NotificationDrawerWindow:
             justify="center",
             tags=("btn_drawer_privacy",),
         )
-        c.tag_bind("btn_drawer_privacy", "<ButtonRelease-1>", lambda _e: self.toggle_privacy())
         scale_canvas(c, k)
         if expanded_index is not None:
             self._render_details(self._expanded_entry, fam, theme)

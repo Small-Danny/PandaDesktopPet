@@ -301,6 +301,7 @@ class PandaStatusCard:
         self.canvas.bind("<ButtonPress-1>", self.on_drag_begin)
         self.canvas.bind("<B1-Motion>", self.on_drag_move)
         self.canvas.bind("<ButtonRelease-1>", self.on_drag_end)
+        self.canvas.tag_bind("close_btn", "<Button-1>", lambda _e: self.close())
         self.window.bind("<Escape>", lambda _e: self.close())
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -540,14 +541,13 @@ class PandaStatusCard:
         )
 
         # Close button with soft circular pill
-        close_btn = self.canvas.create_text(
+        self.canvas.create_text(
             w - 26, 30,
             text="✕",
             fill=theme["primary"],
             font=("Segoe UI", 12, "bold"),
             tags=("close_btn",),
         )
-        self.canvas.tag_bind(close_btn, "<Button-1>", lambda _: self.close())
 
         # 4. Avatar Profile Section
         # Glowing double-ring frame (88x88)

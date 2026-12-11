@@ -42,7 +42,7 @@ class FestivalGreetingTest(unittest.TestCase):
                 toasts = []
                 fake = types.SimpleNamespace(
                     char_key=member, lang="ko", record_activity=lambda: None,
-                    celebrate_together=lambda **kw: None,
+                    celebrate_together=lambda **kw: kw["on_ready"]() if kw.get("on_ready") else None,
                     _toast=lambda msg, **kw: toasts.append((msg, kw.get("header"))))
                 PandaPet.preview_festival_event(fake, fest.action, "TITLE")
                 self.assertEqual(toasts, [(FESTIVAL_GREETINGS[fest.key][member]["ko"], "TITLE")])

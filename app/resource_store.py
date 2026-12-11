@@ -353,7 +353,26 @@ class PakResourceStore(ResourceStore):
 
 
 _STORE_LOCK = threading.Lock()
-_STORE_CACHE: dict[tuple[Path, bool, int, int], PakResourceStore] = {}
+_STORE_CACHE: OrderedDict[tuple, ResourceStore] = OrderedDict()
+_STORE_CACHE_LIMIT = 8
+
+
+def _cached_store(path: Path, kind: str, base_root: Path | None = None) -> ResourceStore:
+    with _STORE_LOCK:
+        version = _file_version(path) if kind != "folder" else ()
+        key = (path, kind, version)
+        cached = _STORE_CACHE.get(key)
+        if cached is None:
+            cached = (FolderResourceStore(path) if kind == "folder"
+                      else PakResourceStore(path, base_root=base_root))
+            for old in [old for old in _STORE_CACHE if old[0] == path and old[2] != version]:
+                del _STORE_CACHE[old]
+            _STORE_CACHE[key] = cached
+            if len(_STORE_CACHE) > _STORE_CACHE_LIMIT:
+                _STORE_CACHE.popitem(last=False)
+        else:
+            _STORE_CACHE.move_to_end(key)
+        return cached
 
 
 def clear_store_cache() -> None:
@@ -372,33 +391,13 @@ def resource_store(root: Path | None = None) -> ResourceStore:
     """
     base = Path(root).resolve() if root is not None else resource_dir().resolve()
     if base.is_file() and base.suffix.lower() == ".pak":
-        st = base.stat()
-        cache_key = (base, True, st.st_size, st.st_mtime_ns)
-        with _STORE_LOCK:
-            cached = _STORE_CACHE.get(cache_key)
-            if cached is None:
-                cached = PakResourceStore(base)
-                _STORE_CACHE[cache_key] = cached
-            return cached
+        return _cached_store(base, "explicit_pak")
 
     loose_registry = (base / "work" / "asset_registry.json").is_file()
     pak_path = base / PAK_FILENAME
     if not loose_registry and pak_path.is_file():
-        st = pak_path.stat()
-        cache_key = (pak_path.resolve(), False, st.st_size, st.st_mtime_ns)
-        with _STORE_LOCK:
-            cached = _STORE_CACHE.get(cache_key)
-            if cached is None:
-                cached = PakResourceStore(pak_path, base_root=base)
-                _STORE_CACHE[cache_key] = cached
-            return cached
-    cache_key = (base, "folder")
-    with _STORE_LOCK:
-        cached = _STORE_CACHE.get(cache_key)
-        if cached is None:
-            cached = FolderResourceStore(base)
-            _STORE_CACHE[cache_key] = cached
-        return cached
+        return _cached_store(pak_path.resolve(), "root_pak", base_root=base)
+    return _cached_store(base, "folder")
 
 
 def _external_explicit_path(target: str | Path, base_root: Path) -> Path | None:

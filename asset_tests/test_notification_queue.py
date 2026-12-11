@@ -10,8 +10,12 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,9 +105,7 @@ class MonitorTest(unittest.TestCase):
             con.close()                                # Windows keeps the file locked otherwise
 
     def _monitor(self) -> WindowsNotificationMonitor:
-        mon = WindowsNotificationMonitor()
-        mon.db_path = str(self.db)
-        mon.last_seen_id = None
+        mon = WindowsNotificationMonitor(str(self.db))
         mon._init_last_id()
         return mon
 
@@ -138,6 +140,190 @@ class MonitorTest(unittest.TestCase):
         mon.check_new_notifications()
         self.assertEqual(self.db.read_bytes(), snapshot)
         self.assertNotEqual(before, snapshot)
+
+    def test_tk_heartbeat_during_unlocked_and_exclusive_notification_polls(self) -> None:
+        import tkinter as tk
+
+        from app.main import PandaPet
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        mon = WindowsNotificationMonitor(str(self.db))
+        self.addCleanup(mon.close)
+        initialized = threading.Event()
+        worker_threads = []
+        init_watermark = mon._init_last_id
+        read_notifications = mon.check_new_notifications
+
+        def initialize():
+            init_watermark()
+            initialized.set()
+
+        def read():
+            worker_threads.append(threading.get_ident())
+            return read_notifications()
+
+        main_thread = threading.get_ident()
+        deliveries = []
+        probe = SimpleNamespace(
+            settings={"notify_relay": True}, notif_monitor=mon, window=root, _loop_after={},
+            relay_notifications=lambda items: deliveries.append((threading.get_ident(), items)),
+        )
+        probe.tick_3s = partial(PandaPet.tick_3s, probe)
+
+        def heartbeat_while_polling() -> float:
+            timestamps = [time.perf_counter()]
+            timer = None
+            dispatched = False
+
+            def dispatch_poll():
+                nonlocal dispatched
+                probe.tick_3s()
+                dispatched = True
+
+            def heartbeat():
+                nonlocal timer
+                timestamps.append(time.perf_counter())
+                if dispatched and not mon._awaiting_result and len(timestamps) >= 8:
+                    root.quit()
+                else:
+                    timer = root.after(15, heartbeat)
+
+            timer = root.after(15, heartbeat)
+            first_poll = root.after(35, dispatch_poll)
+            watchdog = root.after(2500, root.quit)
+            try:
+                root.mainloop()
+            finally:
+                root.after_cancel(timer)
+                root.after_cancel(first_poll)
+                root.after_cancel(watchdog)
+                next_poll = probe._loop_after.pop("tick_3s", None)
+                if next_poll is not None:
+                    root.after_cancel(next_poll)
+            self.assertTrue(dispatched and not mon._awaiting_result, "notification poll did not finish")
+            return 1000 * max(b - a for a, b in zip(timestamps, timestamps[1:]))
+
+        with mock.patch.object(mon, "_init_last_id", side_effect=initialize), \
+                mock.patch.object(mon, "check_new_notifications", side_effect=read):
+            mon.start()
+            self.assertTrue(initialized.wait(2))
+            self.assertEqual(mon.last_seen_id, 2)
+            self._add(*range(3, 10))
+            unlocked_ms = heartbeat_while_polling()
+            self.assertEqual(len(deliveries), 1)
+            self.assertEqual([n["id"] for n in deliveries[0][1]], ["3", "4", "5", "6", "7"])
+            self.assertEqual(deliveries[0][1][0]["body"], "BODY-3")
+
+            with self._db() as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+                with contextlib.closing(sqlite3.connect(self.db, timeout=0)) as other:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        other.execute("SELECT Id FROM Notification").fetchall()
+                locked_ms = heartbeat_while_polling()
+                self.assertEqual(len(deliveries), 1)
+                self.assertEqual(mon.last_seen_id, 7)
+
+            recovered_ms = heartbeat_while_polling()
+            self.assertEqual(len(deliveries), 2)
+            self.assertEqual([n["id"] for n in deliveries[1][1]], ["8", "9"])
+            self.assertEqual(mon.last_seen_id, 9)
+            self.assertEqual([thread for thread, _ in deliveries], [main_thread, main_thread])
+            self.assertEqual(worker_threads, [mon._worker.ident] * 3)
+            self.assertNotEqual(worker_threads[0], main_thread)
+            self.assertTrue(mon._worker.daemon)
+            gaps = unlocked_ms, locked_ms, recovered_ms
+            print(f"\nTk after(15) max gap (unlocked / exclusive / recovered): "
+                  f"{unlocked_ms:.1f} / {locked_ms:.1f} / {recovered_ms:.1f} ms", flush=True)
+            self.assertLess(max(gaps), 250, f"Tk heartbeat gaps (ms): {gaps}")
+            mon.close()
+            self.assertFalse(mon._worker.is_alive())
+
+    def test_close_joins_worker_during_exclusive_query(self) -> None:
+        mon = WindowsNotificationMonitor(str(self.db))
+        self.addCleanup(mon.close)
+        initialized = threading.Event()
+        entered_read = threading.Event()
+        init_watermark = mon._init_last_id
+        read_notifications = mon.check_new_notifications
+
+        def initialize():
+            init_watermark()
+            initialized.set()
+
+        def read():
+            entered_read.set()
+            return read_notifications()
+
+        with mock.patch.object(mon, "_init_last_id", side_effect=initialize), \
+                mock.patch.object(mon, "check_new_notifications", side_effect=read):
+            mon.start()
+            self.assertTrue(initialized.wait(2))
+            with self._db() as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+                self.assertIsNone(mon.poll())
+                self.assertTrue(entered_read.wait(2))
+                started = time.perf_counter()
+                mon.close()
+                elapsed_ms = 1000 * (time.perf_counter() - started)
+                print(f"\nWorker close while SQLite is exclusively locked: {elapsed_ms:.1f} ms", flush=True)
+                self.assertLess(elapsed_ms, 800)
+                self.assertFalse(mon._worker.is_alive())
+                self.assertEqual(mon.poll(), [])
+
+    def test_worker_bounds_unconsumed_batches_and_closes_each_connection(self) -> None:
+        mon = WindowsNotificationMonitor(str(self.db))
+        self.addCleanup(mon.close)
+        initialized = threading.Event()
+        batch_ready = threading.Event()
+        connect = sqlite3.connect
+        publish = mon._results.put_nowait
+        opens = closes = 0
+
+        class Reader(sqlite3.Connection):
+            def close(self):
+                nonlocal closes
+                super().close()
+                closes += 1
+                initialized.set()
+
+        def open_database(*args, **kwargs):
+            nonlocal opens
+            if not kwargs.get("uri"):
+                return connect(*args, **kwargs)
+            con = connect(*args, **kwargs, factory=Reader)
+            opens += 1
+            return con
+
+        def put_batch(items):
+            publish(items)
+            batch_ready.set()
+
+        expected = list(range(3, 123))
+        delivered = []
+        with mock.patch.object(sqlite3, "connect", new=open_database), \
+                mock.patch.object(mon._results, "put_nowait", new=put_batch):
+            try:
+                mon.start()
+                self.assertTrue(initialized.wait(2))
+                self._add(*expected)
+                for batch in range(24):
+                    batch_ready.clear()
+                    self.assertIsNone(mon.poll())
+                    self.assertTrue(batch_ready.wait(2))
+                    self.assertEqual(mon._results.qsize(), 1)
+                    self.assertEqual((opens, closes), (batch + 2, batch + 2))
+                    if batch == 0:
+                        batch_ready.clear()
+                        self.assertFalse(batch_ready.wait(0.08), "worker published without a new request")
+                    items = mon.poll()
+                    self.assertEqual(len(items), 5)
+                    delivered.extend(int(n["id"]) for n in items)
+                    self.assertTrue(mon._results.empty())
+                self.assertEqual(delivered, expected)
+            finally:
+                mon.close()
 
 
 class PetRelayTest(unittest.TestCase):
@@ -218,12 +404,24 @@ class PetRelayTest(unittest.TestCase):
 
     def test_relay_off_does_not_poll(self) -> None:
         self.pet.settings["notify_relay"] = False
-        with mock.patch.object(self.pet.notif_monitor, "check_new_notifications") as check:
+        with mock.patch.object(self.pet.notif_monitor, "poll") as check, \
+                mock.patch.object(self.pet.window, "after", return_value=self.pet._loop_after["tick_3s"]):
             self.pet.tick_3s()
         check.assert_not_called()
 
     def test_relay_on_shows_what_the_poll_returned(self) -> None:
-        with mock.patch.object(self.pet.notif_monitor, "check_new_notifications", return_value=ITEMS[:2]):
+        with mock.patch.object(self.pet.notif_monitor, "poll", side_effect=[None, ITEMS[:2]]) as poll, \
+                mock.patch.object(self.pet.window, "after") as after:
+            # Keep the genuine timer id for close. This test drives the ticks directly.
+            after.return_value = self.pet._loop_after["tick_3s"]
+            self.pet.tick_3s()
+            after.assert_called_with(50, self.pet.tick_3s)
+            self.assertFalse(self.shown)
+            self.pet.settings["notify_relay"] = False
+            self.pet.tick_3s()
+            self.assertEqual(poll.call_count, 1)
+            self.assertFalse(self.shown)
+            self.pet.settings["notify_relay"] = True
             self.pet.tick_3s()
         self.assertEqual(len(self.pet.recent_notifications), 2)
         self.assertEqual(len(self.shown), 1)

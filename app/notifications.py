@@ -1,7 +1,7 @@
 """notifications.py — Read-only listener for Windows 10/11 system notifications.
 
 Uses Python's standard sqlite3 module to poll %LOCALAPPDATA%\\Microsoft\\Windows\\Notifications\\wpndatabase.db
-in read-only mode (?mode=ro) with query_only=ON, avoiding any lock conflicts with the OS.
+with ?mode=ro and query_only=ON. A background worker handles reads and XML parsing.
 Preserves all notification lines (sender, subject, email body) without truncation.
 Zero third-party dependencies.
 
@@ -13,13 +13,15 @@ from __future__ import annotations
 import datetime
 import os
 import sqlite3
+import threading
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from pathlib import Path
+from queue import Empty, Queue
 
 RECENT_LIMIT = 20      # RAM drawer size; cleared when the pet exits
 PREVIEW_LINES = 4      # body lines shown in the bubble
+SQLITE_BUSY_TIMEOUT_S = 0.075
 
 
 def resolve_friendly_app_name(raw_id: str) -> str:
@@ -58,17 +60,71 @@ def resolve_friendly_app_name(raw_id: str) -> str:
 
 
 class WindowsNotificationMonitor:
-    def __init__(self) -> None:
-        self.db_path = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db")
+    """One reader and one outstanding batch, owned by the Tk event loop."""
+
+    def __init__(self, db_path: str | None = None) -> None:
+        self.db_path = db_path if db_path is not None else os.path.expandvars(
+            r"%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db"
+        )
         self.last_seen_id: int | None = None
-        self._init_last_id()
+        self._requested = threading.Event()
+        self._stopped = threading.Event()
+        self._results: Queue[list[dict[str, str]]] = Queue(maxsize=1)
+        self._awaiting_result = False
+        self._worker: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Capture the launch watermark in the background, even with relay off."""
+        if self._worker is not None or self._stopped.is_set():
+            return
+        self._worker = threading.Thread(target=self._run, name="WindowsNotificationPoll", daemon=True)
+        self._worker.start()
+
+    def poll(self) -> list[dict[str, str]] | None:
+        """Request or consume one batch. None denotes pending, [] a completed empty poll."""
+        if self._stopped.is_set():
+            return []
+        if not self._awaiting_result:
+            self._awaiting_result = True
+            self._requested.set()
+            return None
+        try:
+            result = self._results.get_nowait()
+        except Empty:
+            return None
+        self._awaiting_result = False
+        return result
+
+    def request_stop(self) -> None:
+        self._stopped.set()
+        self._requested.set()
+
+    def close(self) -> None:
+        """Wake an idle worker or wait for its current read to finish, then release its result."""
+        self.request_stop()
+        if self._worker is not None:
+            self._worker.join()
+        try:
+            self._results.get_nowait()
+        except Empty:
+            pass
+
+    def _run(self) -> None:
+        if not self._stopped.is_set():
+            self._init_last_id()
+        while True:
+            self._requested.wait()
+            self._requested.clear()
+            if self._stopped.is_set():
+                return
+            self._results.put_nowait(self.check_new_notifications())
 
     def _init_last_id(self) -> None:
         if not os.path.exists(self.db_path):
             return
         try:
             uri = "file:" + self.db_path.replace("\\", "/") + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as con:   # closed, not just committed
+            with closing(sqlite3.connect(uri, uri=True, timeout=SQLITE_BUSY_TIMEOUT_S)) as con:
                 con.execute("PRAGMA query_only = ON")
                 row = con.execute("SELECT max(Id) FROM Notification WHERE Type = ?", ("toast",)).fetchone()
                 if row and row[0] is not None:
@@ -84,7 +140,7 @@ class WindowsNotificationMonitor:
         results: list[dict[str, str]] = []
         try:
             uri = "file:" + self.db_path.replace("\\", "/") + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as con:
+            with closing(sqlite3.connect(uri, uri=True, timeout=SQLITE_BUSY_TIMEOUT_S)) as con:
                 con.execute("PRAGMA query_only = ON")
                 sql = """
                     SELECT n.Id, h.PrimaryId, n.Payload

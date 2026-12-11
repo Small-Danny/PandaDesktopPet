@@ -324,16 +324,17 @@ class Wave6Regressions(unittest.TestCase):
     def test_desktop_action_cache_reused_and_size_invalidated(self):
         from app.sprites import SpriteLibrary
         import app.action_frames as af
+        import app.standby as standby_mod
         from app.standby import clear_standby_caches
         clear_standby_caches()
         library=SpriteLibrary(ROOT,display_px=192)
         first=af.load_exact_action(library,'eunji','special_boxing')
         self.assertIsNotNone(first)
-        with patch.object(af,'_load_exact_action',wraps=af._load_exact_action) as load:
+        with patch.object(standby_mod,'display_action_frame',wraps=standby_mod.display_action_frame) as render:
             second=af.load_exact_action(SpriteLibrary(ROOT,display_px=192),'eunji','special_boxing')
-            load.assert_not_called()
+            render.assert_not_called()
             third=af.load_exact_action(SpriteLibrary(ROOT,display_px=240),'eunji','special_boxing')
-            self.assertEqual(load.call_count,1)
+            self.assertGreater(render.call_count,0)
         self.assertEqual(first.frames[0].tobytes(),second.frames[0].tobytes())
         self.assertNotEqual(first.frames[0].size,third.frames[0].size)
 

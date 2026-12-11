@@ -110,9 +110,12 @@ from app.standby import (
     trim_fitted_wallpapers,
     walk_feet_point,
 )
-from app.sprites import MIRROR_UNSAFE, SpriteLibrary, directional_action
-from app.action_frames import available_actions, load_exact_action, xmas_poses
-from app.action_cache import MISSING, ActionEntry, ActionFrameCache, action_cache_budget
+from app.sprites import (
+    CANVAS_SRC, SOURCE_PX, MIRROR_UNSAFE, MemberSprites, SpriteLibrary,
+    SpritePreparationWorker, directional_action, prepare_member,
+)
+from app.action_frames import available_actions, load_exact_action, prepare_desktop_action, xmas_poses
+from app.action_cache import MISSING, ActionEntry, ActionFrameCache, LazyPhotoList, action_cache_budget
 from app.anniversary_scene import AnniversaryScene
 from app.daily_actions import (
     CHRISTMAS, DRINK_REACTION, EAT_REACTION, FESTIVAL_COOLDOWN_S, FOOD_MEMBER_ANIMATIONS, MAJOR_FESTIVALS,
@@ -467,7 +470,8 @@ def process_private_bytes() -> int | None:
         return None
 
 class PandaPet:
-    def __init__(self, data_dir: Path | None = None, *, use_layered: bool | None = None) -> None:
+    def __init__(self, data_dir: Path | None = None, *, use_layered: bool | None = None,
+                 async_sprites: bool = False) -> None:
         self.root = tk.Tk()
         self.root.withdraw()
 
@@ -505,14 +509,24 @@ class PandaPet:
         self.flipped_walk_cache: dict[str, list[tk.PhotoImage]] = {}
         # (member, action, display_px, facing) -> ActionEntry, or None when not approved.
         # One byte-bounded LRU (was four unbounded dicts that grew to GBs at 192 DPI).
-        self._action_lru = ActionFrameCache(action_cache_budget(target_px))
+        self._action_lru = ActionFrameCache(action_cache_budget(target_px), reserve_photos=not self._use_ulw)
         # Bounded guest PhotoImages shared by celebrations (see GroupCelebration.photo_cache).
         self._celebration_photos: OrderedDict = OrderedDict()
         self._shown_action: str | None = None
         self._shown_member: str | None = None
         self._shown_facing: int = 1
         self._frame_pad = (0, 0, 0, 0)   # window margin (left, top, right, bottom) for large actions
-        self.load_character_frames(self.char_key)
+        self._sprite_worker = SpritePreparationWorker() if async_sprites else None
+        self._sprite_callbacks = {}
+        self._pending_action_waiters = {}
+        self._sprite_generation = 0
+        if async_sprites:
+            blank = Image.new("RGBA", (round(CANVAS_SRC[0] * target_px / SOURCE_PX), target_px))
+            pil = {action: [blank] for action in STATES}
+            self.frames = {action: LazyPhotoList(images, self.root) for action, images in pil.items()}
+            self._display_sprites = MemberSprites(self.char_key, self.frames, "placeholder", _pil=pil)
+        else:
+            self.load_character_frames(self.char_key)
 
         self.width = self.frames["idle"][0].width()
         self.height = self.frames["idle"][0].height()
@@ -696,7 +710,7 @@ class PandaPet:
                 self.window.deiconify()
         self.window.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
         if self.layered_surface is not None and not self.layered_surface.closed:
-            self._present_layered_pet()
+            self._present_layered_pet(force=True)
             self.window.deiconify()
             self.layered_surface.set_visibility(True)
         else:
@@ -738,6 +752,9 @@ class PandaPet:
         self._loop_after["glyph_warmup"] = self.window.after(GLYPH_WARMUP_DELAY_MS, self._glyph_warmup_step)
         if not self.settings.get("user_birthday") and not self.settings.get("onboarding_prompted"):
             self._loop_after["onboarding"] = self.window.after(1500, self._check_first_run_onboarding)
+        self.notif_monitor.start()
+        if async_sprites:
+            self.load_character_frames(self.char_key)
 
     # ── State coordination ───────────────────────────────────────────────
     @property
@@ -963,7 +980,7 @@ class PandaPet:
             self.window.deiconify()
             if surf is not None and not surf.closed:
                 surf.set_visibility(True)
-                self._present_layered_pet()
+                self._present_layered_pet(force=True)
         else:
             if surf is not None and not surf.closed:
                 surf.set_visibility(False)
@@ -992,6 +1009,7 @@ class PandaPet:
         self.guest_sprites = self.sprites
         self.flipped_walk_cache.clear()
         self._actions().clear()
+        self._actions().reserve_photos = True
         self._actions().set_budget(action_cache_budget(self.sprites.display_px))
         if getattr(self, "_celebration_photos", None) is not None:
             self._celebration_photos.clear()
@@ -1006,10 +1024,17 @@ class PandaPet:
             pass
 
     def _present_layered_pet(self, pil_frame: Image.Image | None = None,
-                             image_xy: tuple[int, int] | None = None) -> None:
+                             image_xy: tuple[int, int] | None = None,
+                             *, force: bool = False) -> None:
         surf = getattr(self, "layered_surface", None)
         if surf is None or surf.closed:
             return
+        if not force:
+            try:
+                if not surf.visible and self.window.state() == "withdrawn":
+                    return
+            except Exception:
+                pass
         raw_frame = pil_frame if pil_frame is not None else self.current_pil_frame()
         if raw_frame is None:
             return
@@ -1052,7 +1077,7 @@ class PandaPet:
                 _k, (old, _raw) = cache.popitem(last=False)
                 total -= getattr(old, "nbytes", 0)
         try:
-            surf.present(frame_im, x=wx, y=wy)
+            surf.present(frame_im, x=wx, y=wy, force=force)
             self._last_ulw_frame_id = id(raw_frame)
             if not surf.visible and self.window.state() != "withdrawn":
                 surf.set_visibility(True)
@@ -1230,7 +1255,9 @@ class PandaPet:
     def get_flipped_walk_frames(self, char_key: str, action: str = "walk") -> list[tk.PhotoImage]:
         cache_key = f"{char_key}:{action}"
         if cache_key not in self.flipped_walk_cache:
-            frames = self.sprites.load_member(char_key, self.root).flipped(action)
+            sprites = (self._render_member() if getattr(self, "_sprite_worker", None) is not None
+                       else self.sprites.load_member(char_key, self.root))
+            frames = sprites.flipped(action)
             self.flipped_walk_cache[cache_key] = frames
             if action == "walk":
                 self.flipped_walk_cache[char_key] = frames
@@ -1238,10 +1265,79 @@ class PandaPet:
 
     def load_character_frames(self, char_key: str) -> None:
         """Approved registry sprites (legacy manifest fallback), see app/sprites.py."""
-        self.frames = self.sprites.load_member(char_key, self.root).frames
         self.char_key = char_key
+        self.sprites.active_member = char_key
+        if getattr(self, "_sprite_worker", None) is not None:
+            self._sprite_generation += 1
+            self._discard_sprite_jobs(lambda key: key[0] == "desktop")
+            if not hasattr(self, "_loop_after"):
+                return
+            cached = self.sprites._members.get(char_key)
+            if cached is not None:
+                self._apply_prepared_character(cached)
+                return
+            self._queue_sprite_job(
+                ("desktop", self._sprite_generation, "member", char_key),
+                lambda result: self._apply_prepared_character(
+                    self.sprites.install_member(char_key, self.root, result)) if result else None,
+                prepare_member, self.sprites.preparation_copy(), char_key, urgent=True,
+            )
+            return
+        self.frames = self.sprites.load_member(char_key, self.root).frames
+        self.flipped_walk_cache.clear()
         if getattr(self, "_desktop_warmup", None) is not None:
             self._schedule_standby_warmup()
+
+    def _render_member(self):
+        if getattr(self, "_sprite_worker", None) is not None:
+            return self._display_sprites
+        return self.sprites.load_member(self.char_key, self.root)
+
+    def _apply_prepared_character(self, sprites: MemberSprites) -> None:
+        self._display_sprites = sprites
+        self.frames = sprites.frames
+        self.flipped_walk_cache.clear()
+        self.frame_idx = 0
+        w, h = sprites._pil["idle"][0].size
+        area = self.desktop.work_area_for_point(self.x + self.width // 2, self.y + self.height)
+        self.x, self.y = rescale_pet_window(self.x, self.y, self.width, self.height, w, h, area)
+        self.width, self.height = w, h
+        self._refresh_visual_appearance(force_box=True)
+        self._schedule_standby_warmup()
+
+    def _queue_sprite_job(self, key, callback, prepare, *args, urgent=False) -> bool:
+        if key not in self._sprite_callbacks:
+            if not self._sprite_worker.submit(key, prepare, args, urgent=urgent):
+                return False
+            self._sprite_callbacks[key] = callback
+        if "sprite_results" not in self._loop_after:
+            self._loop_after["sprite_results"] = self.root.after(16, self._pump_sprite_results)
+            self._after_widgets["sprite_results"] = self.root
+        return True
+
+    def _discard_sprite_jobs(self, predicate) -> None:
+        self._sprite_worker.discard(predicate)
+        for key in tuple(self._sprite_callbacks):
+            if predicate(key):
+                del self._sprite_callbacks[key]
+        waiters = getattr(self, "_pending_action_waiters", None)
+        if waiters:
+            for action_key in tuple(waiters):
+                if predicate(("desktop", self._sprite_generation, action_key)) or predicate(("desktop", 0, action_key)):
+                    del waiters[action_key]
+
+    def _pump_sprite_results(self) -> None:
+        self._loop_after.pop("sprite_results", None)
+        self._after_widgets.pop("sprite_results", None)
+        result = self._sprite_worker.take()
+        if result is not None:
+            key, value = result
+            callback = self._sprite_callbacks.pop(key, None)
+            if callback is not None:
+                callback(value)
+        if self._sprite_callbacks and "sprite_results" not in self._loop_after:
+            self._loop_after["sprite_results"] = self.root.after(16, self._pump_sprite_results)
+            self._after_widgets["sprite_results"] = self.root
 
     def switch_character(self, char_key: str, mode: str = "manual") -> None:
         if char_key != self.char_key:
@@ -2510,13 +2606,14 @@ class PandaPet:
             pass
 
         _StandbyClass = PandaStandbyOverlay
-        flipped_walks = self.get_flipped_walk_frames(self.char_key)
+        flipped_walks = [] if getattr(self, "_sprite_worker", None) is not None else self.get_flipped_walk_frames(self.char_key)
         minutes = self.get_companion_minutes()
         chosen_scene = scene or self.settings.get("standby_scene") or None
         bounds = self._pet_monitor_bounds()
         _sw, _sh, _sprite_px = self._standby_layout_params(bounds)
         if (
-            getattr(self.sprites, "display_px", None) == _sprite_px
+            getattr(self, "_sprite_worker", None) is None
+            and getattr(self.sprites, "display_px", None) == _sprite_px
             and getattr(self.sprites, "registry", None) is not None
         ):
             _member_entry = self.sprites._members.get(self.char_key)
@@ -2527,6 +2624,10 @@ class PandaPet:
                     getattr(_member_entry, "_pil", None),
                 )
         clock_position = self.settings.get("standby_clock_position", "top_right")
+        sprite_options = {}
+        if getattr(self, "_sprite_worker", None) is not None:
+            sprite_options = dict(submit_sprite=self._queue_sprite_job, discard_sprites=self._discard_sprite_jobs,
+                                  registry=self.sprites.registry)
         self.standby_overlay = _StandbyClass(
             parent=self.root,
             char_key=self.char_key,
@@ -2546,6 +2647,7 @@ class PandaPet:
             other_bounds=self._other_monitor_bounds(bounds),
             clock_position=clock_position,
             display_px=_sprite_px,
+            **sprite_options,
         )
 
     def toggle_standby_lock(self) -> None:
@@ -2651,7 +2753,7 @@ class PandaPet:
         self.window.deiconify()
         if surf is not None and not surf.closed:
             surf.set_visibility(True)
-            self._present_layered_pet()
+            self._present_layered_pet(force=True)
         self.window.update_idletasks()
         self._place_pet()
         self.window.lift()
@@ -2864,6 +2966,8 @@ class PandaPet:
         """Idle-time show (L1, so it never displaces anything): its seconds, 0 if not played."""
         loaded = self._action_frames(self.char_key, action)
         if loaded is None:
+            if getattr(self, "_sprite_worker", None) is not None:
+                self._defer_action(self.char_key, action, lambda: self._play_auto_action(action, kind))
             return 0.0
         duration = self._action_duration_s(loaded[0], loaded[1])
         req = EventRequest(kind=kind, priority=Priority.SPONTANEOUS, state=ActorState.SPECIAL,
@@ -2936,6 +3040,10 @@ class PandaPet:
             loaded = self._action_frames(self.char_key, action)
             if loaded is not None:
                 break
+            if (getattr(self, "_sprite_worker", None) is not None
+                    and self._defer_action(self.char_key, action,
+                                           lambda: self._play_reaction(table, kind, pose_s, first=first, once=once))):
+                return True
         if loaded is None:
             return False
         frames, frame_ms = loaded[0], loaded[1]
@@ -2947,7 +3055,10 @@ class PandaPet:
             duration = self._action_duration_s(frames, frame_ms)
         req = EventRequest(kind=kind, priority=Priority.USER, state=ActorState.SPECIAL,
                            action=action, duration_s=duration)
-        return self.coord.submit(req).accepted
+        accepted = self.coord.submit(req).accepted
+        if accepted and getattr(self, "_sprite_worker", None) is not None and hasattr(self, "_refresh_visual_appearance"):
+            self._refresh_visual_appearance()
+        return accepted
 
     def _react_to_tap(self, head: bool = False) -> None:
         """A plain click: a quick look (a pat on the head), never over something already playing."""
@@ -2983,11 +3094,6 @@ class PandaPet:
 
     def preview_christmas_event(self) -> None:
         self.record_activity()
-        self.celebrate_together(
-            host_action=self._christmas_look(self.char_key),
-            guest_action=self._christmas_look,
-            is_preview=True,
-        )
         christmas_speeches = {
             "zh_TW": "🎄 Merry Christmas！聖誕快樂，願溫暖與平安伴隨每位粉熊～❄️💖",
             "ko": "🎄 메리 크리스마스! 따뜻하고 행복한 성탄절 보내요, 사랑해요 판다들～❄️💖",
@@ -2999,31 +3105,41 @@ class PandaPet:
             "ko": "🎄 크리스마스 스페셜",
             "en": "🎄 Merry Christmas Special",
         }.get(self.lang, "🎄 聖誕節特別祝賀")
-        self._toast(speech, duration_ms=6000, header=header, badge_text="Christmas Event 🎁")
+        self.celebrate_together(
+            host_action=self._christmas_look(self.char_key),
+            guest_action=self._christmas_look,
+            is_preview=True,
+            on_ready=lambda: self._toast(speech, duration_ms=6000, header=header, badge_text="Christmas Event 🎁"),
+        )
 
     def preview_new_year_event(self) -> None:
         """Jan 1 manual preview: all five celebrate without mutating state or countdown history."""
         self.record_activity()
-        self.celebrate_together(
-            host_action=self._new_year_look(self.char_key),
-            guest_action=self._new_year_look,
-            is_preview=True,
-        )
         speeches = {
             "zh_TW": "🎊 Happy New Year！新的一年開始囉，五隻熊貓陪你開啟充滿元氣的每一天～✨",
             "ko": "🎊 새해 첫날이 밝았어요! 에이핑크 다섯 판다와 함께 희망찬 새해를 시작해요～✨",
             "en": "🎊 Happy New Year's Day! All five pandas wish you an energetic and joyful new year~ ✨",
         }
         title = t("preview_event_new_year", self.lang)
-        self._toast(speeches.get(self.lang, speeches["zh_TW"]), duration_ms=6000, header=title)
+        speech = speeches.get(self.lang, speeches["zh_TW"])
+        self.celebrate_together(
+            host_action=self._new_year_look(self.char_key),
+            guest_action=self._new_year_look,
+            is_preview=True,
+            on_ready=lambda: self._toast(speech, duration_ms=6000, header=title),
+        )
 
     def preview_festival_event(self, action: str, title: str) -> None:
         """Lunar New Year / Lantern / Mid-Autumn: all five temporarily in that festival's costume."""
         self.record_activity()
-        self.celebrate_together(host_action=action, guest_action=action, is_preview=True)
         key = PREVIEW_ACTION_FESTIVAL.get(action)
         greeting = festival_greeting(key, self.char_key, self.lang) if key else None
-        self._toast(greeting or title, duration_ms=6000, header=title)
+        self.celebrate_together(
+            host_action=action,
+            guest_action=action,
+            is_preview=True,
+            on_ready=lambda: self._toast(greeting or title, duration_ms=6000, header=title),
+        )
 
     def is_festival_preview_active(self) -> bool:
         return bool(getattr(self, "_festival_preview_active", False) and self.group_celebration is not None)
@@ -3046,9 +3162,12 @@ class PandaPet:
     def preview_musical_event(self) -> None:
         """All five in their royal musical gowns."""
         self.record_activity()
-        self.celebrate_together(host_action=self._musical_look(self.char_key), guest_action=self._musical_look)
         title = t("preview_event_musical", self.lang)
-        self._toast(title, duration_ms=6000, header=title)
+        self.celebrate_together(
+            host_action=self._musical_look(self.char_key),
+            guest_action=self._musical_look,
+            on_ready=lambda: self._toast(title, duration_ms=6000, header=title),
+        )
 
     def preview_dome_baseball_event(self) -> None:
         """All five synced at Taipei Dome cheering with trilingual overhead banner."""
@@ -3294,12 +3413,20 @@ class PandaPet:
 
     def celebrate_together(self, duration_ms: int = 8000, host_action: str = BIRTHDAY_ACTION,
                            guest_action=BIRTHDAY_ACTION, secret_visitor: bool = False,
-                           is_preview: bool = False) -> None:
+                           is_preview: bool = False,
+                           on_ready: Callable[[], None] | None = None) -> None:
         """The pet plays host_action and the other four join her (guest_action may pick per member).
 
         The host keeps her costume as long as her guests do: a hanbok pose alone would end
         after a few seconds and leave her in everyday clothes beside four guests in hanbok.
         """
+        if getattr(self, "_sprite_worker", None) is not None:
+            for action in (host_action, CHEER_LIGHTSTICK_ACTION):
+                if self._action_frames(self.char_key, action) is not None:
+                    break
+                if self._defer_action(self.char_key, action, lambda: self.celebrate_together(
+                        duration_ms, host_action, guest_action, secret_visitor, is_preview, on_ready=on_ready)):
+                    return
         self._close_group_celebration()
         self._festival_preview_active = bool(is_preview)
         hold_s = duration_ms / 1000.0
@@ -3339,6 +3466,8 @@ class PandaPet:
             self.group_celebration = None
             self._festival_preview_active = False
             self._refresh_visual_appearance()
+            if on_ready is not None:
+                on_ready()
             return
         self.frame_idx = 0
         party = self.group_celebration
@@ -3355,6 +3484,8 @@ class PandaPet:
                 surf.set_visibility(True, reorder=True)
         except tk.TclError:
             pass
+        if on_ready is not None:
+            on_ready()
         self._lift_bubble()
 
     def _on_group_celebration_placed(self, party: GroupCelebration) -> None:
@@ -3471,7 +3602,6 @@ class PandaPet:
 
     def preview_birthday_event(self) -> None:
         self.record_activity()
-        self.celebrate_together()
         bday_speeches = {
             "chorong": {
                 "zh_TW": "今天是初瓏隊長的生日！🎂 讓我們一起祝瓏隊長生日快樂～",
@@ -3502,11 +3632,12 @@ class PandaPet:
         sp_map = bday_speeches.get(self.char_key, bday_speeches["chorong"])
         speech = sp_map.get(self.lang, sp_map["zh_TW"])
         header = f"🎂 {get_member_display_name(self.char_key, self.lang)} Birthday"
-        self._toast(speech, duration_ms=6000, header=header, badge_text="Happy Birthday 🎉")
+        self.celebrate_together(
+            on_ready=lambda: self._toast(speech, duration_ms=6000, header=header, badge_text="Happy Birthday 🎉"),
+        )
 
     def preview_user_birthday_event(self) -> None:
         self.record_activity()
-        self.celebrate_together()
         nick = (
             self.settings.get("user_nickname")
             or getattr(self.calendar, "user_nickname", None)
@@ -3546,7 +3677,9 @@ class PandaPet:
             "ko": f"🎉 {nick}님 생일을 축하해요!",
             "en": f"🎉 Happy Birthday, {nick}!",
         }.get(self.lang, f"🎉 祝 {nick} 生日快樂！")
-        self._toast(speech, duration_ms=6500, header=header, badge_text="Panda Birthday 🎂")
+        self.celebrate_together(
+            on_ready=lambda: self._toast(speech, duration_ms=6500, header=header, badge_text="Panda Birthday 🎂"),
+        )
 
     def build_menu(self) -> None:
         if getattr(self, "_batch_depth", 0) > 0:
@@ -3832,9 +3965,65 @@ class PandaPet:
         frames are shrunk by the same factor around her feet so all five match (2026-11-22).
         """
         scale = getattr(self, "_host_party_scale", 1.0)
+        if getattr(self, "_sprite_worker", None) is not None:
+            scale = scale if member == self.char_key else 1.0
+            return self._async_action_entry(member, action, facing, scale)
         if member == getattr(self, "char_key", None) and isinstance(scale, float) and scale < 0.999:
             return self._scaled_action_entry(member, action, facing, scale)
         return self._unscaled_action_entry(member, action, facing)
+
+    def _async_action_key(self, member, action, facing=1, scale=1.0):
+        if facing < 0 and member in MIRROR_UNSAFE:
+            action, facing = directional_action(member, action, -1), 1
+        base = (member, action, self.sprites.display_px, -1 if facing < 0 else 1)
+        return (*base, round(scale, 4)) if scale < 0.999 else base
+
+    def _async_action_entry(self, member, action, facing=1, scale=1.0):
+        key = self._async_action_key(member, action, facing, scale)
+        lru = self._actions()
+        entry = lru.get(key)
+        if entry is not MISSING:
+            return entry
+        job_key = ("desktop", self._sprite_generation, key)
+
+        def _on_done(result):
+            lru.put(key, ActionEntry(*result, self.root) if result else None)
+            waiters = getattr(self, "_pending_action_waiters", None)
+            waiter = waiters.pop(key, None) if waiters is not None else None
+            if waiter is not None:
+                gen, resume = waiter
+                if self._sprite_generation == gen and self.standby_overlay is None:
+                    resume()
+
+        self._queue_sprite_job(
+            job_key,
+            _on_done,
+            prepare_desktop_action, self.sprites.preparation_copy(), member, key[1], key[3], scale,
+            urgent=True,
+        )
+        return None
+
+    def _defer_action(self, member, action, resume) -> bool:
+        if getattr(self, "_sprite_worker", None) is None:
+            return False
+        generation = self._sprite_generation
+        scale = getattr(self, "_host_party_scale", 1.0) if member == self.char_key else 1.0
+        key = self._async_action_key(member, action, scale=scale)
+        if self._actions().peek(key) is not MISSING:
+            return False
+        waiters = getattr(self, "_pending_action_waiters", None)
+        if waiters is not None:
+            waiters[key] = (generation, resume)
+            job_key = ("desktop", generation, key)
+            if job_key in self._sprite_callbacks:
+                return True
+
+        def when_ready():
+            if self._sprite_generation == generation and self.standby_overlay is None:
+                resume()
+
+        self._schedule_once_after("pending_action", self.root, 32, when_ready)
+        return True
 
     def _scaled_action_entry(self, member: str, action: str, facing: int, scale: float) -> ActionEntry | None:
         base = self._unscaled_action_entry(member, action, facing)
@@ -3868,6 +4057,8 @@ class PandaPet:
             log.exception("host party scale refresh failed")
 
     def _unscaled_action_entry(self, member: str, action: str, facing: int = 1) -> ActionEntry | None:
+        if getattr(self, "_sprite_worker", None) is not None:
+            return self._async_action_entry(member, action, facing)
         if facing < 0 and member in MIRROR_UNSAFE:
             action, facing = directional_action(member, action, -1), 1
         facing = -1 if facing < 0 else 1
@@ -4124,6 +4315,10 @@ class PandaPet:
             if member != self.char_key:
                 self.switch_character(member, mode=self.mode)
             playable = tuple(o for o in outfits if self._action_frames("eunji", o) is not None)
+            if getattr(self, "_sprite_worker", None) is not None and any(
+                    self._defer_action(member, outfit, lambda: self.trigger_special_action(
+                        action_key, member, kind, hold_s)) for outfit in outfits):
+                return True
             if not playable:
                 return False
             one_pass_s = dome_concert_cycle_ms(playable) / 1000.0
@@ -4141,6 +4336,8 @@ class PandaPet:
             res = self.coord.submit(req)
             if res.accepted:
                 self._active_eunji_dome_step()
+                if getattr(self, "_sprite_worker", None) is not None and hasattr(self, "_refresh_visual_appearance"):
+                    self._refresh_visual_appearance()
             return res.accepted
         if not available_actions(self.sprites, member, (action_key,)):
             return False
@@ -4149,7 +4346,10 @@ class PandaPet:
             self.switch_character(member, mode=self.mode)
         loaded = self._action_frames(member, action_key)
         if loaded is None:
-            return False
+            if getattr(self, "_sprite_worker", None) is None:
+                return False
+            return self._defer_action(member, action_key,
+                                      lambda: self.trigger_special_action(action_key, member, kind, hold_s))
         frames, frame_ms, _offset = loaded
         duration = self._action_duration_s(frames, frame_ms)
         if hold_s is not None and duration < hold_s:
@@ -4157,7 +4357,10 @@ class PandaPet:
             duration = hold_s if len(frames) == 1 else math.ceil(hold_s / one_pass_s) * one_pass_s
         req = EventRequest(kind=kind or f"special.{action_key}", priority=Priority.USER,
                            state=ActorState.SPECIAL, action=action_key, duration_s=duration)
-        return self.coord.submit(req).accepted
+        accepted = self.coord.submit(req).accepted
+        if accepted and getattr(self, "_sprite_worker", None) is not None and hasattr(self, "_refresh_visual_appearance"):
+            self._refresh_visual_appearance()
+        return accepted
 
     def _cancel_drag_cursor_after(self) -> None:
         after_id = getattr(self, "_drag_cursor_after", None)
@@ -4333,7 +4536,7 @@ class PandaPet:
 
         if self.state == "walk":
             if as_pil:
-                member_sprites = self.sprites.load_member(self.char_key, self.root)
+                member_sprites = self._render_member()
                 walk_act = getattr(self, "current_walk_action", "walk")
                 if walk_act not in self.frames:
                     walk_act = "walk"
@@ -4346,7 +4549,7 @@ class PandaPet:
             return frames[self.frame_idx % len(frames)] if frames else self.frames["idle"][0]
 
         if as_pil:
-            member_sprites = self.sprites.load_member(self.char_key, self.root)
+            member_sprites = self._render_member()
             facing = self.face_override if self.face_override is not None else 1
             frames = member_sprites.get_pil(self.state, facing)
             if not frames:
@@ -4355,7 +4558,7 @@ class PandaPet:
         else:
             frames = self.frames[self.state]
             if self.face_override is not None:
-                frames = self.sprites.load_member(self.char_key, self.root).get(self.state, self.face_override)
+                frames = self._render_member().get(self.state, self.face_override)
             if not frames:
                 return self.frames["idle"][0]
 
@@ -4670,13 +4873,34 @@ class PandaPet:
         ):
             return False
         chosen_guest = self.cameo.pick_guest(self.char_key, guest)
+        guest_lib = getattr(self, "guest_sprites", None) or self.sprites
+        if getattr(self, "_sprite_worker", None) is not None:
+            sprites = guest_lib._members.get(chosen_guest)
+            if sprites is not None:
+                guest_lib._members.move_to_end(chosen_guest)
+                return self._start_prepared_cameo(manual, chosen_guest, sprites)
+            key = ("desktop", self._sprite_generation, "cameo", chosen_guest)
+            self._discard_sprite_jobs(lambda other: other[:3] == key[:3] and other != key)
+
+            def ready(result):
+                if result is not None and (manual or self.settings.get("cameo_enabled", True)):
+                    sprites = guest_lib.install_member(chosen_guest, self.root, result)
+                    self._start_prepared_cameo(manual, chosen_guest, sprites)
+
+            return self._queue_sprite_job(key, ready, prepare_member, guest_lib.preparation_copy(),
+                                          chosen_guest, urgent=True)
         try:
             # Cold decode and PhotoImage creation must precede both coordinator
             # duration and director started_at, or the first ENTER frame jumps.
-            guest_lib = getattr(self, "guest_sprites", None) or self.sprites
             sprites = guest_lib.load_member(chosen_guest, self.root)
         except Exception:
             log.exception("cameo sprites failed; no visit started")
+            return False
+        return self._start_prepared_cameo(manual, chosen_guest, sprites)
+
+    def _start_prepared_cameo(self, manual, chosen_guest, sprites) -> bool:
+        if (self.standby_overlay is not None or self.cameo_window is not None
+                or not self.window.winfo_viewable() or self.cameo.run is not None):
             return False
         self.cameo.lang = self.lang
         # The director works in 0..width of the host's monitor; shift back on render.
@@ -4775,6 +4999,8 @@ class PandaPet:
 
     def _stop_cameo(self) -> None:
         """Tear down immediately (standby / tray / exit / finished)."""
+        if getattr(self, "_sprite_worker", None) is not None:
+            self._discard_sprite_jobs(lambda key: key[0] == "desktop" and key[2] == "cameo")
         if self._cameo_after is not None:
             try:
                 self.window.after_cancel(self._cameo_after)
@@ -5008,11 +5234,13 @@ class PandaPet:
                     priority=Priority.SYSTEM, kind=req.kind)
 
     def tick_3s(self) -> None:
-        """3-second periodic tick for Windows notification relay."""
-        if self.settings.get("notify_relay", True):
-            self.relay_notifications(self.notif_monitor.check_new_notifications())
-
-        self._loop_after["tick_3s"] = self.window.after(3000, self.tick_3s)
+        """Poll every three seconds and check for a pending worker result sooner."""
+        if getattr(self, "_closing", False):
+            return
+        items = self.notif_monitor.poll() if self.settings.get("notify_relay", True) else []
+        self._loop_after["tick_3s"] = self.window.after(50 if items is None else 3000, self.tick_3s)
+        if items is not None and len(items) > 0:
+            self.relay_notifications(items)
 
     def _schedule_animate(self, delay_ms: int) -> None:
         if getattr(self, "_closing", False):
@@ -5029,7 +5257,7 @@ class PandaPet:
         if getattr(self, "_closing", False):
             return
         if self._debug_paused:
-            self._schedule_animate(100)
+            PandaPet._schedule_animate(self, 100)
             return
         try:
             # Ends timed events (cheer durations) before choosing the frame.
@@ -5102,10 +5330,16 @@ class PandaPet:
             rem_ms = DOME_CONCERT_FRAME_MS - (elapsed_ms % DOME_CONCERT_FRAME_MS)
             delay = max(16, min(DOME_CONCERT_FRAME_MS, round(rem_ms) + 2))
 
-        self._schedule_animate(delay)
+        if hasattr(self, "_schedule_animate"):
+            self._schedule_animate(delay)
+        else:
+            PandaPet._schedule_animate(self, delay)
 
     def close(self) -> None:
         self._closing = True
+        notif_monitor = getattr(self, "notif_monitor", None)
+        if notif_monitor is not None:
+            notif_monitor.request_stop()
         self._reset_restore_counters()
         self._standby_resume_pending = False
         self._save_on_close()
@@ -5167,6 +5401,8 @@ class PandaPet:
                 pass
         self._loop_after.clear()
         widgets.clear()
+        if notif_monitor is not None:
+            notif_monitor.close()
         self._shutdown_warmup_workers()
         surf = getattr(self, "layered_surface", None)
         if surf is not None:
@@ -5191,13 +5427,18 @@ class PandaPet:
 
     def _shutdown_warmup_workers(self) -> None:
         """Stop both warm-up workers and wait until their threads are gone (before root.destroy)."""
-        managers = [m for m in (getattr(self, "_standby_warmup", None), getattr(self, "_desktop_warmup", None))
+        managers = [m for m in (getattr(self, "_sprite_worker", None), getattr(self, "_standby_warmup", None),
+                                getattr(self, "_desktop_warmup", None))
                     if m is not None]
         for manager in managers:
             try:
                 manager.request_shutdown()
             except Exception:
                 log.exception("warmup shutdown request failed")
+        if getattr(self, "_sprite_worker", None) is not None:
+            self._sprite_callbacks.clear()
+            if getattr(self, "_pending_action_waiters", None) is not None:
+                self._pending_action_waiters.clear()
         # Collect pending Tk garbage on this thread first: a worker that ran GC on it
         # would block marshalling Tcl calls to us while we sit in join().
         gc.collect()
@@ -5230,4 +5471,4 @@ if __name__ == "__main__":
         log.info("another pet already runs on %s; exiting", DATA_DIR)
         # debug_run.bat asks for a distinct code so its console explains the instant exit.
         sys.exit(int(os.environ.get("PANDA_DUPLICATE_EXIT_CODE", "0") or 0))
-    PandaPet().run()
+    PandaPet(async_sprites=True).run()

@@ -23,6 +23,7 @@ REFERENCE_PX = 240
 # The newest entries always survive eviction: the action on screen is touched every
 # animation tick, so it can never lose its frames (and a canvas PhotoImage) mid-play.
 MIN_KEEP_ENTRIES = 4
+MAX_ACTION_ENTRIES = 128
 
 
 def action_cache_budget(display_px: int) -> int:
@@ -106,9 +107,11 @@ MISSING = object()
 class ActionFrameCache:
     """LRU of ``ActionEntry`` (or ``None`` for "not approved") bounded by decoded bytes."""
 
-    def __init__(self, budget_bytes: int, *, min_keep: int = MIN_KEEP_ENTRIES) -> None:
+    def __init__(self, budget_bytes: int, *, min_keep: int = MIN_KEEP_ENTRIES,
+                 reserve_photos: bool = False) -> None:
         self.budget_bytes = int(budget_bytes)
         self.min_keep = int(min_keep)
+        self.reserve_photos = reserve_photos
         self._items: OrderedDict[Hashable, ActionEntry | None] = OrderedDict()
         self.hits = self.misses = self.evictions = 0
 
@@ -131,12 +134,18 @@ class ActionFrameCache:
 
     def trim(self) -> None:
         """Evict least recently used entries until the budget holds (newest few always stay)."""
-        total = self.nbytes()
-        while total > self.budget_bytes and len(self._items) > self.min_keep:
+        def charge(entry):
+            if entry is None:
+                return 0
+            return 2 * entry.pil_bytes if self.reserve_photos else entry.nbytes()
+
+        total = sum(charge(entry) for entry in self._items.values())
+        min_keep = 1 if self.reserve_photos else self.min_keep
+        while (len(self._items) > MAX_ACTION_ENTRIES or
+               (total > self.budget_bytes and len(self._items) > min_keep)):
             _key, old = self._items.popitem(last=False)
             self.evictions += 1
-            if old is not None:
-                total -= old.nbytes()
+            total -= charge(old)
 
     def set_budget(self, budget_bytes: int) -> None:
         self.budget_bytes = int(budget_bytes)

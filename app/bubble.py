@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import logging
+import math
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -37,6 +38,9 @@ FRAMED_WIDTHS = (320, 370, 440, 480)  # short messages get a smaller decorated c
 TILE_MAX_ROWS = 16            # stretch bands at least this tall are resized, thinner ones tiled
 _BINARIZE_LUT = tuple(255 if a >= 128 else 0 for a in range(256))
 _FRAME_CACHE_MAX = 24
+# Byte budget as well: one 192-DPI scrolling card is ~1000x1400 RGBA (~5.6 MB),
+# so 24 entries alone could pin >100 MB of Pillow memory.
+_FRAME_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _FRAME_CACHE: OrderedDict[tuple, Image.Image] = OrderedDict()
 _AVATAR_THUMB_MAX = 16
 # Windows notification relay looks: "standard" = same card as any quote,
@@ -110,6 +114,25 @@ def _render_9slice(src_path: Path | Image.Image, target_w: int, target_h: int,
             opened.close()
 
 
+def _image_bytes(image: Image.Image) -> int:
+    return image.width*image.height*len(image.getbands())
+
+
+def _trim_frame_cache() -> None:
+    """Evict least-recently-used frames until both the entry and byte caps hold."""
+    total = sum(_image_bytes(im) for im in _FRAME_CACHE.values())
+    while _FRAME_CACHE and (len(_FRAME_CACHE) > _FRAME_CACHE_MAX or total > _FRAME_CACHE_MAX_BYTES):
+        _key, evicted = _FRAME_CACHE.popitem(last=False)
+        total -= _image_bytes(evicted)
+        evicted.close()
+
+
+def clear_frame_cache() -> None:
+    """Release every cached frame image (e.g. before a memory-release pass)."""
+    while _FRAME_CACHE:
+        _FRAME_CACHE.popitem(last=False)[1].close()
+
+
 def _render_frame(nine_path: Path, frame: FrameLayout, geo) -> Image.Image:
     """Decorated card: frame scaled uniformly to the card width; the clean band
     (with straight side borders) is repeated, never resized, to add height."""
@@ -149,9 +172,9 @@ def _render_frame(nine_path: Path, frame: FrameLayout, geo) -> Image.Image:
             out.paste(right_band.crop((mid,0,w,bottom-top)),(mid,top))
         out.paste(scaled_clean.crop((mid,scaled.height-geo.cap_bottom+shift,w,scaled.height)),(mid,bottom))
     result = _binarize(out)
-    _FRAME_CACHE[cache_key] = result.copy()
-    while len(_FRAME_CACHE) > _FRAME_CACHE_MAX:
-        _FRAME_CACHE.popitem(last=False)
+    if _image_bytes(result) <= _FRAME_CACHE_MAX_BYTES:
+        _FRAME_CACHE[cache_key] = result.copy()
+        _trim_frame_cache()
     return result
 
 
@@ -465,7 +488,7 @@ class KawaiiSpeechBubble:
         for index,chip in enumerate(chips):
             # Banner style: the last chip (the "Windows notification" badge) is a solid pill.
             font,extra,_,_ = self._chip_style(index,len(chips))
-            lines = layout_lines(chip,max(min_w,inner_w-min_w-extra),font.measure,self.emoji_size)
+            lines = layout_lines(chip,max(min_w,inner_w-min_w-extra),self._measurer(font),self.emoji_size)
             text_w = max((self._line_width(line,font) for line in lines),default=0)+extra
             measured.append((lines,text_w))
         n = len(measured)
@@ -516,26 +539,96 @@ class KawaiiSpeechBubble:
             self._draw_lines(self.canvas,lines,x+pad_left+extra,y+self._s(5),font,
                              "white" if strong else self.theme.chip_text,line_h)
 
-    def _message_layout(self, message: str, width: float) -> _MessageLayout:
-        """Wrap the message; notification styles put the first line (the title) in a bold lead."""
+    def _measurer(self, font: tkfont.Font) -> Callable[[str], float]:
+        """``font.measure`` memoised for this bubble's lifetime.
+
+        Every candidate width, the scroll re-layout, ``_line_width`` and
+        ``_draw_lines`` re-measure the same runs; each Tk measure is a round trip
+        into Tcl, so long notices used to spend most of their build time here.
+        Fonts never change after ``__init__``, so the cache is always valid.
+        """
+        caches = self.__dict__.setdefault("_measure_caches", {})
+        entry = caches.get(id(font))
+        if entry is None:
+            memo: dict[str, int] = {}
+            raw = font.measure
+
+            def measure(text: str) -> int:
+                value = memo.get(text)
+                if value is None:
+                    value = memo[text] = raw(text)
+                return value
+
+            entry = caches[id(font)] = (font, measure)   # keep the font alive with its id
+        return entry[1]
+
+    def _message_parts(self, message: str, width: float):
+        """(wrap width, lead part, body part, sep, bottom pad); a part is (text, font, line height)."""
         sticky = self.notify_style == "sticky"
         width = max(self._s(20),width-(self._s(2) if sticky else 0))
         if self.notify_style == "standard":
-            body = layout_lines(message,width,self.f_message.measure,self.emoji_size)
-            return _MessageLayout((),body,0,0,max(self._s(44),len(body)*self.msg_lh+self._s(20)))
-        first,_,rest = message.replace("\r\n","\n").replace("\r","\n").partition("\n")
-        if rest.strip() and first.strip():
-            lead = layout_lines(first,width,self.f_lead.measure,self.emoji_size)
-            body = layout_lines(rest,width,self.f_body.measure,self.emoji_size)
-            sep = self._s(12) if self.notify_style == "banner" else self._s(6)
-        else:   # one line only (privacy mode, no body): a single region, no empty title band
-            lead,sep = (),0
-            body = layout_lines(message,width,self.f_body.measure,self.emoji_size)
-        lead_h = len(lead)*self.lead_lh
+            return width,None,(message,self.f_message,self.msg_lh),0,0
         # Keep the folded corner below the last line, including after scrolling.
         bottom_pad = self._s(12) if sticky else 0
-        desired = max(self._s(44),lead_h+sep+len(body)*self.body_lh+self._s(20)+bottom_pad)
+        first,_,rest = message.replace("\r\n","\n").replace("\r","\n").partition("\n")
+        if rest.strip() and first.strip():
+            sep = self._s(12) if self.notify_style == "banner" else self._s(6)
+            return width,(first,self.f_lead,self.lead_lh),(rest,self.f_body,self.body_lh),sep,bottom_pad
+        # one line only (privacy mode, no body): a single region, no empty title band
+        return width,None,(message,self.f_body,self.body_lh),0,bottom_pad
+
+    def _message_layout(self, message: str, width: float) -> _MessageLayout:
+        """Wrap the message; notification styles put the first line (the title) in a bold lead."""
+        width,lead_part,(body_text,body_font,body_lh),sep,bottom_pad = self._message_parts(message,width)
+        lead = (layout_lines(lead_part[0],width,self._measurer(lead_part[1]),self.emoji_size)
+                if lead_part else ())
+        body = layout_lines(body_text,width,self._measurer(body_font),self.emoji_size)
+        lead_h = len(lead)*self.lead_lh
+        desired = max(self._s(44),lead_h+sep+len(body)*body_lh+self._s(20)+bottom_pad)
         return _MessageLayout(lead,body,lead_h,sep,desired)
+
+    def _rows_lower_bound(self, text: str, width: float, font: tkfont.Font) -> int:
+        """A count of wrapped rows that ``layout_lines`` can never go below.
+
+        Each paragraph needs at least one row, and since every wrapped row is at
+        most ``width`` wide (only a single cluster wider than the whole row may
+        overflow, impossible once the row is several line-heights wide) the rows
+        must hold the paragraph's total text width.  Emoji are left out and a 5 %
+        margin absorbs per-run rounding/kerning, so the bound stays conservative.
+        """
+        paragraphs = text.replace("\r\n","\n").replace("\r","\n").split("\n")
+        if width < 4*font.metrics("linespace"):
+            return len(paragraphs)
+        measure,rows = self._measurer(font),0
+        for paragraph in paragraphs:
+            plain = "".join(c for c in iter_clusters(paragraph) if not is_emoji(c))
+            total = measure(plain)*0.95 if plain else 0
+            rows += max(1,math.ceil(total/width))
+        return rows
+
+    def _message_bounds(self, message: str, width: float) -> tuple[int, int]:
+        """(lower bound of rows, lower bound of desired height) of ``_message_layout``."""
+        width,lead_part,(body_text,body_font,body_lh),sep,bottom_pad = self._message_parts(message,width)
+        lead_rows = self._rows_lower_bound(lead_part[0],width,lead_part[1]) if lead_part else 0
+        body_rows = self._rows_lower_bound(body_text,width,body_font)
+        desired = max(self._s(44),lead_rows*self.lead_lh+sep+body_rows*body_lh+self._s(20)+bottom_pad)
+        return lead_rows+body_rows,desired
+
+    def _fit_message(self, message: str, inner_w: int, viewport_limit: int,
+                     msg: _MessageLayout | None = None) -> _MessageLayout:
+        """Wrap for the plain viewport, or for the narrower scrolling one when the
+        text cannot fit; sets ``self.scrollable``.  Same result as wrapping at the
+        plain width first and re-wrapping on overflow, but when the lower bound
+        already proves the overflow the throwaway first wrap is skipped."""
+        if msg is None and self._message_bounds(message,inner_w-self._s(20))[1] > viewport_limit:
+            self.scrollable = True
+        else:
+            if msg is None:
+                msg = self._message_layout(message,inner_w-self._s(20))
+            self.scrollable = msg.desired>viewport_limit
+            if not self.scrollable:
+                return msg
+        return self._message_layout(message,inner_w-self._s(38))
 
     def _card_colors(self):
         """(fill, outline, outline width, canvas bg, lead colour, body colour) of the inner card."""
@@ -551,7 +644,7 @@ class KawaiiSpeechBubble:
     def _sticky_tag_layout(self, max_width):
         """(lines, width, height) of the sticky note's "new notification" tag."""
         pad = self._s(16)
-        lines = layout_lines(self.notify_tag,max(1,max_width-pad),self.f_chip_strong.measure,self.emoji_size)[:1]
+        lines = layout_lines(self.notify_tag,max(1,max_width-pad),self._measurer(self.f_chip_strong),self.emoji_size)[:1]
         width = min(max_width,self._line_width(lines[0],self.f_chip_strong)+pad) if lines else pad
         return lines,width,self.strong_lh+self._s(4)
 
@@ -624,34 +717,40 @@ class KawaiiSpeechBubble:
         icon_box,close_d,gap = self._s(44),self._s(24),self._s(8)
         min_w, card_pad = self._s(20), self._s(6)
         chip_inset = self._s(2) if self.notify_style != "standard" else 0
+        msg = None
         for w in widths:
             card_w = w-self._s(12)
             geo = frame.geometry(card_w,0)
             sx0,sy0,sx1,sy1 = geo.safe
             inner_w = sx1-sx0
+            last = w == widths[-1]
+            # A message that provably needs > 2 rows here can never satisfy the
+            # "compact card" test below, so skip wrapping it at this width.
+            if not last and self._message_bounds(message,inner_w-self._s(20))[0] > 2:
+                continue
             title_x = sx0+(icon_box+self._s(10) if has_icon else 0)
             title_w = max(min_w,sx1-close_d-gap-title_x)
-            title_lines = layout_lines(header,title_w,self.f_title.measure,self.emoji_size) if header else ()
+            title_lines = layout_lines(header,title_w,self._measurer(self.f_title),self.emoji_size) if header else ()
+            if last:
+                break       # the widest card is used whatever its rows: wrap once, below
             msg = self._message_layout(message,inner_w-self._s(20))
             chip_boxes,_ = self._layout_chips(sub_badge,sx0+chip_inset,sx1-chip_inset,0)
             chip_rows = len({b[1] for b in chip_boxes})
-            if w == widths[-1] or (len(title_lines) <= 1 and msg.rows <= 2 and chip_rows <= 1):
+            if len(title_lines) <= 1 and msg.rows <= 2 and chip_rows <= 1:
                 break
+            msg = None
         # Stack top -> bottom in safe-area coordinates (y = 0 at the safe top).
         head_h = max(icon_box if has_icon else 0,len(title_lines)*self.title_lh,close_d)
         chip_boxes,chips_bottom = self._layout_chips(sub_badge,sx0+chip_inset,sx1-chip_inset,head_h+gap)
         msg_top = (chips_bottom if chip_boxes else head_h)+gap+self._sticky_room()
-        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(8)),self.f_small.measure,self.emoji_size) if badge_text else ()
+        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(8)),self._measurer(self.f_small),self.emoji_size) if badge_text else ()
         footer_h = len(badge_lines)*self.small_lh+gap if badge_text else 0
-        desired = msg.desired
         # Height budget: the window must fit the monitor; the message scrolls beyond that.
         decor_h = geo.height-(sy1-sy0)
         max_content = max(self._s(60),sh-20-self._s(24)-decor_h)
         viewport_limit = max(self._s(36),min(self._s(360),max_content-msg_top-footer_h))
-        self.scrollable = desired>viewport_limit
-        if self.scrollable:
-            msg = self._message_layout(message,inner_w-self._s(38))
-            desired = msg.desired
+        msg = self._fit_message(message,inner_w,viewport_limit,msg)
+        desired = msg.desired
         message_h = min(desired,viewport_limit)
         content_h = msg_top+message_h+footer_h
         geo = frame.geometry(card_w,content_h)
@@ -714,21 +813,17 @@ class KawaiiSpeechBubble:
         inner_w = w - margin_x * 2
         title_x = self._s(84) if has_icon else margin_x
         min_w = self._s(20)
-        title_lines = layout_lines(header,max(min_w,w-title_x-self._s(52)),self.f_title.measure,self.emoji_size)
+        title_lines = layout_lines(header,max(min_w,w-title_x-self._s(52)),self._measurer(self.f_title),self.emoji_size)
         title_h = len(title_lines)*title_lh if header else 0
         y = max(self._s(66) if has_icon else self._s(26)+title_h,self._s(48),self._s(26)+title_h)
         self.chip_boxes, chips_bottom = self._layout_chips(sub_badge,margin_x,w-margin_x,y)
         y = chips_bottom+self._s(14) if self.chip_boxes else y+self._s(8)
         card_top = y+self._sticky_room()
-        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(20)),self.f_small.measure,self.emoji_size) if badge_text else ()
+        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(20)),self._measurer(self.f_small),self.emoji_size) if badge_text else ()
         footer_h = len(badge_lines)*small_lh+self._s(22) if badge_text else self._s(16)
         viewport_limit = min(self._s(360),max(self._s(36),sh-self._s(40)-card_top-footer_h-self._s(24)))
-        msg = self._message_layout(message,inner_w-self._s(20))
+        msg = self._fit_message(message,inner_w,viewport_limit)
         desired = msg.desired
-        self.scrollable = desired>viewport_limit
-        if self.scrollable:
-            msg = self._message_layout(message,inner_w-self._s(38))
-            desired = msg.desired
         message_h = min(desired,viewport_limit)
         body_h = card_top+message_h+footer_h
         h = body_h+self._s(24)
@@ -772,11 +867,11 @@ class KawaiiSpeechBubble:
         width,run = 0,""
         for cluster in line:
             if is_emoji(cluster):
-                width += font.measure(run)+self.emoji_size
+                width += self._measurer(font)(run)+self.emoji_size
                 run = ""
             else:
                 run += cluster
-        return width+font.measure(run)
+        return width+self._measurer(font)(run)
 
     def _draw_lines(self,canvas,lines,x,y,font,color,line_height):
         for row,line in enumerate(lines):
@@ -785,7 +880,7 @@ class KawaiiSpeechBubble:
                 nonlocal cx,run
                 if run:
                     canvas.create_text(cx,y+row*line_height,text=run,anchor="nw",font=font,fill=color)
-                    cx += font.measure(run)
+                    cx += self._measurer(font)(run)
                     run = ""
             for cluster in line:
                 if is_emoji(cluster):

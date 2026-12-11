@@ -34,7 +34,8 @@ def _ulw_cache_bytes(im: Image.Image) -> int:
     return im.width * im.height * 4
 
 SHARPEN = ImageFilter.UnsharpMask(radius=0.8, percent=55, threshold=3)
-_AA_BLUR = ImageFilter.GaussianBlur(radius=5.0)
+_AA_SUPERSAMPLE = 4
+_AA_BLUR = ImageFilter.GaussianBlur(radius=2.5)
 _ALPHA_GROW_CAP = ImageFilter.MaxFilter(3)
 _RING3_DILATE = ImageFilter.MaxFilter(7)
 WHITE_MIN = 244      # every channel >= this -> pure white
@@ -67,6 +68,39 @@ def _lum(rgb: tuple[int, int, int]) -> float:
 _SOFT_BINARIZE_LUT = tuple(255 if v >= 128 else 0 for v in range(256))
 
 
+def _fast_morph(ch: Image.Image, radius: int, *, dilate: bool) -> Image.Image:
+    """Separable box min/max filter, bit-for-bit identical to Pillow MinFilter/MaxFilter
+    with edge-clamp boundary handling, ~8-10x faster than ImagingCore.rankfilter."""
+    if radius <= 0:
+        return ch.copy()
+    w, h = ch.size
+    if w <= 1 or h <= 1:
+        flt = ImageFilter.MaxFilter(2 * radius + 1) if dilate else ImageFilter.MinFilter(2 * radius + 1)
+        return ch.filter(flt)
+    op = ImageChops.lighter if dilate else ImageChops.darker
+    out = ch
+    pad_w, pad_h = w + 2, h + 2
+    padded = Image.new("L", (pad_w, pad_h))
+    for _ in range(radius):
+        # 1-pixel edge-replicated border for horizontal 3-tap
+        padded.paste(out, (1, 1))
+        padded.paste(out.crop((0, 0, 1, h)), (0, 1))
+        padded.paste(out.crop((w - 1, 0, w, h)), (w + 1, 1))
+        h_out = op(
+            op(padded.crop((0, 1, w, h + 1)), out),
+            padded.crop((2, 1, w + 2, h + 1)),
+        )
+        # 1-pixel edge-replicated border for vertical 3-tap
+        padded.paste(h_out, (1, 1))
+        padded.paste(h_out.crop((0, 0, w, 1)), (1, 0))
+        padded.paste(h_out.crop((0, h - 1, w, h)), (1, h + 1))
+        out = op(
+            op(padded.crop((1, 0, w + 1, h)), h_out),
+            padded.crop((1, 2, w + 1, h + 2)),
+        )
+    return out
+
+
 def alpha_bleed(im: Image.Image, radius: int = 2, *, alpha_threshold: int = 1) -> Image.Image:
     """Extrapolate darker edge colours into transparent pixels before LANCZOS resize.
 
@@ -75,7 +109,18 @@ def alpha_bleed(im: Image.Image, radius: int = 2, *, alpha_threshold: int = 1) -
     those hidden colours into the outermost visible edge ring.
     """
     im = im.convert("RGBA")
-    r, g, b, a = im.split()
+    a_full = im.getchannel("A")
+    bbox = a_full.getbbox()
+    if bbox is None:
+        return Image.new("RGBA", im.size, (255, 255, 255, 0))
+    margin = radius + 1
+    x0 = max(0, bbox[0] - margin)
+    y0 = max(0, bbox[1] - margin)
+    x1 = min(im.width, bbox[2] + margin)
+    y1 = min(im.height, bbox[3] + margin)
+    cropped = (x0, y0, x1, y1) != (0, 0, im.width, im.height)
+    work = im.crop((x0, y0, x1, y1)) if cropped else im
+    r, g, b, a = work.split()
     if alpha_threshold <= 1:
         solid = a.point(NONZERO_LUT)
     elif alpha_threshold == 200:
@@ -84,12 +129,16 @@ def alpha_bleed(im: Image.Image, radius: int = 2, *, alpha_threshold: int = 1) -
         solid = a.point(_SOLID_180_LUT)
     else:
         solid = a.point(tuple(255 if v >= alpha_threshold else 0 for v in range(256)))
-    white = Image.new("L", im.size, 255)
-    flt = ImageFilter.MinFilter(2 * radius + 1)
-    r = Image.composite(r, Image.composite(r, white, solid).filter(flt), solid)
-    g = Image.composite(g, Image.composite(g, white, solid).filter(flt), solid)
-    b = Image.composite(b, Image.composite(b, white, solid).filter(flt), solid)
-    return Image.merge("RGBA", (r, g, b, a))
+    white = Image.new("L", work.size, 255)
+    r = Image.composite(r, _fast_morph(Image.composite(r, white, solid), radius, dilate=False), solid)
+    g = Image.composite(g, _fast_morph(Image.composite(g, white, solid), radius, dilate=False), solid)
+    b = Image.composite(b, _fast_morph(Image.composite(b, white, solid), radius, dilate=False), solid)
+    bled = Image.merge("RGBA", (r, g, b, a))
+    if not cropped:
+        return bled
+    out = Image.new("RGBA", im.size, (255, 255, 255, 0))
+    out.paste(bled, (x0, y0))
+    return out
 
 
 SOFT_BINARIZE_ALPHA = 128
@@ -144,7 +193,7 @@ def prepare_ulw_source(im: Image.Image, *, soft_binarize: bool = False) -> Image
         opaque,
         grey.point(tuple(255 if v <= dark_thresh else 0 for v in range(256))),
     )
-    has_dark_near = dark_mask.filter(_RING3_DILATE)
+    has_dark_near = _fast_morph(dark_mask, 3, dilate=True)
     pale_in_sprite = ImageChops.multiply(
         opaque,
         grey.point(tuple(255 if v > pale_thresh else 0 for v in range(256))),
@@ -152,19 +201,19 @@ def prepare_ulw_source(im: Image.Image, *, soft_binarize: bool = False) -> Image
     frontier = ImageChops.invert(opaque)
     outer_pale = Image.new("L", crop.size, 0)
     for _ in range(3):
-        step = ImageChops.multiply(frontier.filter(_ALPHA_GROW_CAP), pale_in_sprite)
+        step = ImageChops.multiply(_fast_morph(frontier, 1, dilate=True), pale_in_sprite)
         outer_pale = ImageChops.lighter(outer_pale, step)
         frontier = ImageChops.lighter(frontier, step)
     strip_mask = ImageChops.multiply(outer_pale, has_dark_near)
     alpha_shrunk = ImageChops.subtract(alpha_clean, strip_mask)
 
-    # Step (b): 8x BICUBIC -> GaussianBlur(5) -> threshold(110) -> BOX, clamped by MaxFilter(3).
+    # Step (b): 4x BICUBIC -> GaussianBlur(2.5) -> threshold(110) -> BOX, clamped by MaxFilter(3).
     cw, ch = crop.size
-    hi = alpha_shrunk.resize((cw * 8, ch * 8), Image.Resampling.BICUBIC)
+    hi = alpha_shrunk.resize((cw * _AA_SUPERSAMPLE, ch * _AA_SUPERSAMPLE), Image.Resampling.BICUBIC)
     hi = hi.filter(_AA_BLUR).point(_AA_THRESH_LUT)
     aa = ImageChops.darker(
         hi.resize((cw, ch), Image.Resampling.BOX),
-        alpha_clean.filter(_ALPHA_GROW_CAP),
+        _fast_morph(alpha_clean, 1, dilate=True),
     )
 
     # Step (c): Outer 3px of aa outside original dark outline -> outline RGB.
@@ -173,7 +222,7 @@ def prepare_ulw_source(im: Image.Image, *, soft_binarize: bool = False) -> Image
     ext = ImageChops.invert(aa_nonzero)
     recolor_mask = Image.new("L", crop.size, 0)
     for _ in range(3):
-        step = ImageChops.multiply(ext.filter(_ALPHA_GROW_CAP), non_dark_aa)
+        step = ImageChops.multiply(_fast_morph(ext, 1, dilate=True), non_dark_aa)
         recolor_mask = ImageChops.lighter(recolor_mask, step)
         ext = ImageChops.lighter(ext, step)
     recolored = crop.copy()
@@ -197,7 +246,7 @@ def edge_ring(alpha: Image.Image, width: int = 1) -> Image.Image:
     """Opaque pixels within ``width`` px (8-neighbourhood) of a transparent pixel or canvas border."""
     padded = Image.new("L", (alpha.width + 2 * width, alpha.height + 2 * width), 0)
     padded.paste(alpha, (width, width))
-    inner = padded.filter(ImageFilter.MinFilter(2 * width + 1)).crop(
+    inner = _fast_morph(padded, width, dilate=False).crop(
         (width, width, width + alpha.width, width + alpha.height)
     )
     return ImageChops.subtract(alpha, inner)
@@ -249,7 +298,7 @@ def lock_fringe(im: Image.Image, width: int = 1,
     grey = im.convert("L")
     opaque = alpha.point(NONZERO_LUT)
     neighbours = Image.composite(grey, Image.new("L", im.size, 255), opaque)
-    local = neighbours.filter(ImageFilter.MinFilter(2 * SEARCH_RADIUS + 1))
+    local = _fast_morph(neighbours, SEARCH_RADIUS, dilate=False)
     gap = ImageChops.subtract(grey, local).point(GAP_LUT)
     near_dark = local.point(NEAR_DARK_LUT)
     soft = ImageChops.multiply(gap, near_dark)

@@ -796,6 +796,68 @@ class PinkContextMenuTest(unittest.TestCase):
                 txt = menu.canvas.itemcget(item_id, "text")
                 self.assertTrue(all(ord(ch) <= 0xFFFF for ch in txt), txt)
 
+    def test_notification_drawer_100_scrolls_do_not_leak_tcl_commands(self) -> None:
+        entries = [
+            {"app_name": f"App{i}", "title": f"Title {i}", "body": f"Body message {i}", "time": f"12:{i:02d}"}
+            for i in range(12)
+        ]
+        drawer = NotificationDrawerWindow(
+            self.root, lang="zh_TW", char_key="chorong", items=entries,
+            work_area=(0, 0, 1920, 1080),
+        )
+        self.addCleanup(drawer.close)
+        self.root.update_idletasks()
+
+        before = len(self.root.tk.splitlist(self.root.tk.call("info", "commands")))
+        for i in range(100):
+            drawer.scroll(1 if i % 2 == 0 else -1)
+        self.root.update_idletasks()
+        after = len(self.root.tk.splitlist(self.root.tk.call("info", "commands")))
+
+        self.assertEqual(after, before, f"Tcl commands grew after 100 drawer scrolls: {before} -> {after}")
+        for tag in ("btn_close_drawer", "btn_clear_drawer", "btn_drawer_privacy"):
+            self.assertTrue(drawer.canvas.tag_bind(tag, "<ButtonRelease-1>"), f"Missing binding on {tag}")
+
+    def test_focus_out_coalesces_and_close_cancels_after_without_tcl_errors(self) -> None:
+        import time
+
+        items = [MenuItemSpec("Item A", lambda: None), MenuItemSpec("Item B", lambda: None)]
+        menu = PinkContextMenu(self.root, items=items, work_area=(0, 0, 1920, 1080))
+        self.addCleanup(menu.close)
+
+        callback_errors: list[tuple[type, BaseException]] = []
+        orig_handler = self.root.report_callback_exception
+
+        def _capture_exc(exc_type, exc_val, _tb):
+            callback_errors.append((exc_type, exc_val))
+
+        self.root.report_callback_exception = _capture_exc
+        self.addCleanup(setattr, self.root, "report_callback_exception", orig_handler)
+
+        menu.window.focus_displayof = lambda: None  # type: ignore[method-assign]
+        before_afters = set(self.root.tk.splitlist(self.root.tk.call("after", "info")))
+
+        seen_ids: list[str] = []
+        for _ in range(5):
+            menu._on_focus_out(None)  # type: ignore[arg-type]
+            self.assertIsNotNone(menu._focus_out_after_id)
+            seen_ids.append(menu._focus_out_after_id)  # type: ignore[arg-type]
+
+        active_afters = set(self.root.tk.splitlist(self.root.tk.call("after", "info"))) - before_afters
+        self.assertEqual(active_afters, {seen_ids[-1]}, "Repeated FocusOut must cancel prior after timers")
+
+        menu.close()
+        self.assertIsNone(menu._focus_out_after_id)
+        remaining = set(self.root.tk.splitlist(self.root.tk.call("after", "info")))
+        for aid in seen_ids:
+            self.assertNotIn(aid, remaining, f"Dangling after timer {aid} remained after close()")
+
+        deadline = time.monotonic() + 0.12
+        while time.monotonic() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertEqual(callback_errors, [], f"Unexpected Tk callback errors: {callback_errors}")
+
 
 if __name__ == "__main__":
     unittest.main()

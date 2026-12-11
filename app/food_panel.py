@@ -70,6 +70,9 @@ _BADGE_MAP: dict[str, str] = {
 _FOOD_ICON_PIL_CACHE: dict[tuple[str, int], Image.Image] = {}
 _FOOD_ICON_SRC_CACHE: dict[str, Optional[Path]] = {}
 _FITTED_LAYOUT_CACHE: dict[tuple[int, int, int, int, float], tuple[float, float, int, int]] = {}
+# Fitted two-line tile names per (lang, food, resolved label font + width limit),
+# so reopening the panel reuses the measuring instead of repeating it.
+_TILE_LABEL_CACHE: dict[tuple[str, str, tuple], str] = {}
 
 CAFE_I18N = {
     "title": {
@@ -208,6 +211,14 @@ class FoodCafePanel:
         self._dragging = False
         self._pressed_tag: Optional[str] = None
         self._icon_cache: dict[str, ImageTk.PhotoImage] = {}
+        self._icon_failed: set[str] = set()
+        # Canvas items reused by refresh/scroll while member, language and tab
+        # stay the same (see _render); rebuilt only when that signature changes.
+        self._chrome_sig: Optional[tuple] = None
+        self._dyn: dict[str, int] = {}
+        self._slots: list[dict[str, int]] = []
+        self._slot_state: list[dict[str, Optional[dict]]] = []
+        self._fitted_fonts: dict[tuple, tuple] = {}
 
         self.window = tk.Toplevel(parent)
         self._desktop = WindowsDesktopAdapter(fallback_bounds=self._tk_fallback_work_area)
@@ -225,6 +236,9 @@ class FoodCafePanel:
             size=self._fpt(8),
             weight="bold",
         )
+        # Resolved font (family, pixel size, ...) + width limit: the key of _TILE_LABEL_CACHE.
+        self._label_font_key = (tuple(sorted(self._label_font.actual().items())),
+                                self._label_font.metrics("linespace"), round(self.ui_scale, 4))
         self.win = self.window  # Alias for StatusCard (.window) and ProfileCard (.win) conventions
         self.window.overrideredirect(True)
         self.window.attributes("-topmost", True)
@@ -245,8 +259,7 @@ class FoodCafePanel:
         self.canvas.pack(fill="both", expand=True)
 
         self._position_near_parent()
-        self._load_food_icons()
-        self._render()
+        self._render()   # uploads only the icons of the first page
 
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<ButtonPress-1>", self._on_drag_begin)
@@ -336,15 +349,23 @@ class FoodCafePanel:
         x, y = work.clamp(cand_x, py - 40, self.w, self.h)
         self._move_window(x, y)
 
-    def _load_food_icons(self) -> None:
+    def _load_food_icons(self, food_ids: Optional[list[str]] = None) -> None:
+        """Upload Tk images for ``food_ids`` (default: the tiles on screen) only.
+
+        Opening used to build all 56 PhotoImages up front although one page shows
+        at most 30; other tabs / rows now upload theirs the first time they appear.
+        Decoded, resized Pillow icons stay in the process-wide cache, so a reopen
+        never touches the resource pack again.
+        """
         from app.resource_store import resource_store
 
+        if food_ids is None:
+            food_ids = [food["id"] for food in self._page_foods()]
+        wanted = [fid for fid in food_ids if fid not in self._icon_cache and fid not in self._icon_failed]
+        if not wanted:
+            return
         size = max(16, round(46 * self.ui_scale))
-        missing = [
-            item["id"]
-            for item in FOOD_ITEMS
-            if item["id"] not in self._icon_cache and (item["id"], size) not in _FOOD_ICON_PIL_CACHE
-        ]
+        missing = [fid for fid in wanted if (fid, size) not in _FOOD_ICON_PIL_CACHE]
         if missing:
             with resource_store().session():
                 for fid in missing:
@@ -365,16 +386,24 @@ class FoodCafePanel:
                                 _FOOD_ICON_PIL_CACHE[(fid, size)] = Image.merge("RGBA", (r, g, b, a_bin))
                         except Exception:
                             pass
-        for item in FOOD_ITEMS:
-            fid = item["id"]
-            if fid in self._icon_cache:
-                continue
+        for fid in wanted:
             cached_pil = _FOOD_ICON_PIL_CACHE.get((fid, size))
+            photo = None
             if cached_pil is not None:
                 try:
-                    self._icon_cache[fid] = ImageTk.PhotoImage(cached_pil, master=self.window)
+                    photo = ImageTk.PhotoImage(cached_pil, master=self.window)
                 except Exception:
-                    pass
+                    photo = None
+            if photo is None:
+                self._icon_failed.add(fid)      # emoji fallback; do not retry every render
+            else:
+                self._icon_cache[fid] = photo
+
+    def _page_foods(self) -> list[dict]:
+        """Foods of the active tab on the rows currently scrolled into view."""
+        foods = self.get_visible_foods()
+        first = max(0, self._scroll_row) * self.COLS
+        return foods[first:first + self.COLS * self.VISIBLE_ROWS]
 
     def _current_satiety(self) -> float:
         try:
@@ -440,8 +469,17 @@ class FoodCafePanel:
         self.refresh(lang=lang)
 
     def _tile_label(self, food: dict) -> str:
-        short_name = _SHORT_TILE_NAMES.get(self.lang, {}).get(food["id"])
-        return self._fit_tile_label(short_name or get_food_name(food, self.lang))
+        # The label font never changes for this panel, so fitting (many Tk
+        # measure calls per name) is done once per language and food.
+        font_key = getattr(self, "_label_font_key", None)
+        key = (self.lang, food["id"], font_key)
+        label = _TILE_LABEL_CACHE.get(key) if font_key is not None else None
+        if label is None:
+            short_name = _SHORT_TILE_NAMES.get(self.lang, {}).get(food["id"])
+            label = self._fit_tile_label(short_name or get_food_name(food, self.lang))
+            if font_key is not None:
+                _TILE_LABEL_CACHE[key] = label
+        return label
 
     def _fit_tile_label(self, text: str, max_width: float = 78) -> str:
         """Use at most two measured lines; shorten only the final line."""
@@ -462,12 +500,51 @@ class FoodCafePanel:
             last = last.rstrip() + "…"
         return first + "\n" + last
 
+    # Grid geometry (design pixels, 96 DPI).
+    GRID_X0, GRID_Y0, TILE_W, TILE_H, GAP_X, GAP_Y = 22, 156, 88, 84, 8, 8
+    BAR_X1, BAR_Y1, BAR_X2, BAR_Y2 = 128, 62, 318, 78
+
     def _render(self) -> None:
+        """Draw the panel.
+
+        Member, language and tab (plus DPI/fit) decide the static chrome; when
+        they are unchanged, ``refresh`` / ``scroll_rows`` only re-configure the
+        existing canvas items (satiety, pokedex count, scroll thumb and the 30
+        reusable tile slots) instead of deleting and recreating ~110 items.
+        """
         if self._closed:
             return
+        foods = self.get_visible_foods()
+        self._max_scroll = max(0, (len(foods) + self.COLS - 1) // self.COLS - self.VISIBLE_ROWS)
+        self._scroll_row = max(0, min(self._scroll_row, self._max_scroll))
+        sig = (self.char_key, self.lang, self.active_tab, self.ui_scale, self._font_scale)
+        if sig != self._chrome_sig:
+            self._build_chrome()
+            self._chrome_sig = sig
+        self._update_dynamic(foods)
+
+    def _scaled(self, *values: float) -> list[float]:
+        k = self.ui_scale
+        return [v * k for v in values]
+
+    @staticmethod
+    def _round_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) -> tuple[float, ...]:
+        """Same outline as ``app.bubble._draw_round_rect`` (used to move reused polygons)."""
+        r = min(r, max(0, (x2 - x1) / 2), max(0, (y2 - y1) / 2))
+        return (x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r,
+                x2, y2, x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1)
+
+    def _set_round_rect(self, item: int, x1: float, y1: float, x2: float, y2: float, r: float) -> None:
+        self.canvas.coords(item, *self._scaled(*self._round_rect_points(x1, y1, x2, y2, r)))
+
+    def _build_chrome(self) -> None:
         cv = self.canvas
         w, h = self.LAYOUT_W, self.LAYOUT_H
         cv.delete("all")
+        self._dyn = {}
+        n_slots = self.COLS * self.VISIBLE_ROWS
+        self._slots = [{} for _ in range(n_slots)]          # created lazily, scaled
+        self._slot_state = [{} for _ in range(n_slots)]     # options last applied
 
         theme = MEMBER_THEMES.get(self.char_key, MEMBER_THEMES["chorong"])
         primary = theme["primary"]
@@ -475,7 +552,6 @@ class FoodCafePanel:
         header_fill = theme["header_fill"]
         border_col = theme["border"]
         pill_fill = theme["pill_fill"]
-        bar_fill = theme["bar_fill"]
         member_icon = theme["icon"]
 
         # 1. Outer drop-glow & main rounded card body
@@ -484,112 +560,35 @@ class FoodCafePanel:
 
         # 2. Header banner (y = 18..106)
         _draw_round_rect(cv, 20, 18, w - 20, 106, r=18, fill=header_fill, outline=border_col, width=1)
-
-        cv.create_text(
-            34,
-            37,
-            text=self._tr("title"),
-            anchor="w",
-            fill="#3B1E1E",
-            font=("Microsoft JhengHei UI", 13, "bold"),
-        )
+        cv.create_text(34, 37, text=self._tr("title"), anchor="w", fill="#3B1E1E",
+                       font=("Microsoft JhengHei UI", 13, "bold"))
         member_label = get_member_display_name(self.char_key, self.lang)
-        cv.create_text(
-            235,
-            38,
-            text=f"{member_icon} {member_label}",
-            anchor="w",
-            fill=primary,
-            font=("Microsoft JhengHei UI", 10, "bold"),
-        )
+        cv.create_text(235, 38, text=f"{member_icon} {member_label}", anchor="w", fill=primary,
+                       font=("Microsoft JhengHei UI", 10, "bold"))
 
         # Close button (top-right)
-        _draw_round_rect(
-            cv,
-            w - 58,
-            24,
-            w - 28,
-            52,
-            r=10,
-            fill="#ffffff",
-            outline=border_col,
-            width=1,
-            tags=("btn_close",),
-        )
-        cv.create_text(
-            w - 43,
-            38,
-            text="✕",
-            fill=primary,
-            font=("Segoe UI", 10, "bold"),
-            tags=("btn_close",),
-        )
+        _draw_round_rect(cv, w - 58, 24, w - 28, 52, r=10, fill="#ffffff", outline=border_col, width=1,
+                         tags=("btn_close",))
+        cv.create_text(w - 43, 38, text="✕", fill=primary, font=("Segoe UI", 10, "bold"), tags=("btn_close",))
 
-        # Satiety bar + Food Pokedex counter row inside header
-        satiety = self._current_satiety()
-        satiety_int = int(round(satiety))
-        cv.create_text(
-            34,
-            70,
-            text=f"{self._tr('satiety_label')} {satiety_int}%",
-            anchor="w",
-            fill="#4A2535",
-            font=("Microsoft JhengHei UI", 9, "bold"),
-            tags=("satiety_label",),
-        )
+        # Satiety bar + Food Pokedex counter row inside header (values set in _update_dynamic)
+        self._dyn["satiety_label"] = cv.create_text(
+            34, 70, text="", anchor="w", fill="#4A2535",
+            font=("Microsoft JhengHei UI", 9, "bold"), tags=("satiety_label",))
+        bx1, by1, bx2, by2 = self.BAR_X1, self.BAR_Y1, self.BAR_X2, self.BAR_Y2
+        _draw_round_rect(cv, bx1, by1, bx2, by2, r=8, fill="#ffffff", outline=border_col, width=1)
+        self._dyn["bar_fill"] = _draw_round_rect(
+            cv, bx1 + 2, by1 + 2, bx1 + 8, by2 - 2, r=6, fill="", outline="", state="hidden")
+        # Placed below the satiety bar (y=92) so it never collides with pokedex_pill (x=428..584)
+        self._dyn["full_hint"] = cv.create_text(
+            bx1, 92, text=self._tr("satiety_full_hint"), anchor="w", fill="#c62828",
+            font=("Microsoft JhengHei UI", 8, "bold"), state="hidden")
 
-        bar_x1, bar_y1, bar_x2, bar_y2 = 128, 62, 318, 78
-        _draw_round_rect(cv, bar_x1, bar_y1, bar_x2, bar_y2, r=8, fill="#ffffff", outline=border_col, width=1)
-        fill_w = int((bar_x2 - bar_x1 - 4) * (satiety / 100.0))
-        if fill_w > 6:
-            active_bar_color = "#ef5350" if satiety >= SATIETY_FULL_THRESHOLD else bar_fill
-            _draw_round_rect(
-                cv,
-                bar_x1 + 2,
-                bar_y1 + 2,
-                bar_x1 + 2 + fill_w,
-                bar_y2 - 2,
-                r=6,
-                fill=active_bar_color,
-                outline="",
-            )
-
-        if satiety >= SATIETY_FULL_THRESHOLD:
-            # Placed below the satiety bar (y=92) so it never collides with pokedex_pill (x=428..584)
-            cv.create_text(
-                bar_x1,
-                92,
-                text=self._tr("satiety_full_hint"),
-                anchor="w",
-                fill="#c62828",
-                font=("Microsoft JhengHei UI", 8, "bold"),
-                tags=("satiety_full_hint",),
-            )
-
-        # Pokedex unlocked count pill (dynamic denominator len(FOOD_ITEMS))
-        done_count = len(self.outcomes.keys() & _VALID_FOOD_IDS)
-        pokedex_txt = self._tr("pokedex_label").format(done=done_count, total=len(FOOD_ITEMS))
-        _draw_round_rect(
-            cv,
-            w - 184,
-            60,
-            w - 28,
-            88,
-            r=12,
-            fill="#ffffff",
-            outline=border_col,
-            width=1,
-            tags=("pokedex_pill",),
-        )
-        cv.create_text(
-            w - 106,
-            74,
-            text=pokedex_txt,
-            anchor="center",
-            fill=primary,
-            font=("Microsoft JhengHei UI", 9, "bold"),
-            tags=("pokedex_text",),
-        )
+        _draw_round_rect(cv, w - 184, 60, w - 28, 88, r=12, fill="#ffffff", outline=border_col, width=1,
+                         tags=("pokedex_pill",))
+        self._dyn["pokedex_text"] = cv.create_text(
+            w - 106, 74, text="", anchor="center", fill=primary,
+            font=("Microsoft JhengHei UI", 9, "bold"), tags=("pokedex_text",))
 
         # 3. Category Tabs bar (driven by get_food_kind, y = 114..148)
         tab_y1, tab_y2 = 114, 148
@@ -604,164 +603,24 @@ class FoodCafePanel:
             count = len(filter_foods_by_tab(t_key))
             label = f"{self._tr(f'tab_{t_key}')} ({count})"
             tag = f"tab_{t_key}"
-
             _draw_round_rect(cv, tx1, tab_y1, tx2, tab_y2, r=14, fill=t_fill, outline=t_border, width=1, tags=(tag,))
-            cv.create_text(
-                (tx1 + tx2) // 2,
-                (tab_y1 + tab_y2) // 2,
-                text=label,
-                fill=t_fg,
-                font=("Microsoft JhengHei UI", 9, "bold"),
-                tags=(tag,),
-            )
+            cv.create_text((tx1 + tx2) // 2, (tab_y1 + tab_y2) // 2, text=label, fill=t_fg,
+                           font=("Microsoft JhengHei UI", 9, "bold"), tags=(tag,))
 
         # 4. Food Grid (6 columns x up to 5 rows, y = 156..608, leaving 8px gap above footer y=616)
-        foods = self.get_visible_foods()
-        grid_x0 = 22
-        grid_y0 = 156
-        tile_w = 88
-        tile_h = 84
-        gap_x = 8
-        gap_y = 8
-
-        self._max_scroll = max(0, (len(foods) + self.COLS - 1) // self.COLS - self.VISIBLE_ROWS)
-        self._scroll_row = max(0, min(self._scroll_row, self._max_scroll))
+        gx0, gy0 = self.GRID_X0, self.GRID_Y0
         if self._max_scroll:               # thin bar right of the tiles; the wheel scrolls one row
-            bar_x = grid_x0 + self.COLS * (tile_w + gap_x) - 2
-            track_h = self.VISIBLE_ROWS * (tile_h + gap_y) - gap_y
-            rows_total = self._max_scroll + self.VISIBLE_ROWS
-            top = grid_y0 + track_h * self._scroll_row // rows_total
-            _draw_round_rect(cv, bar_x, grid_y0, bar_x + 5, grid_y0 + track_h, r=2, fill=header_fill, outline="")
-            _draw_round_rect(cv, bar_x, top, bar_x + 5, top + track_h * self.VISIBLE_ROWS // rows_total,
-                             r=2, fill=primary, outline="")
-
-        for idx, food in enumerate(foods):
-            row = idx // self.COLS - self._scroll_row
-            if not 0 <= row < self.VISIBLE_ROWS:
-                continue
-            col = idx % self.COLS
-            x1 = grid_x0 + col * (tile_w + gap_x)
-            y1 = grid_y0 + row * (tile_h + gap_y)
-            x2 = x1 + tile_w
-            y2 = y1 + tile_h
-
-            fid = food["id"]
-            tag = f"food_{fid}"
-            badge = self.get_tile_badge(fid)
-
-            if badge == "favorite":
-                tile_fill = "#fff0f5"
-                tile_border = "#ec407a"
-                border_w = 2
-            elif badge == "disliked":
-                tile_fill = "#f5f0ff"
-                tile_border = "#8e24aa"
-                border_w = 2
-            else:
-                tile_fill = "#ffffff"
-                tile_border = "#e6d5dc"
-                border_w = 1
-
-            _draw_round_rect(
-                cv,
-                x1,
-                y1,
-                x2,
-                y2,
-                r=14,
-                fill=tile_fill,
-                outline=tile_border,
-                width=border_w,
-                tags=(tag,),
-            )
-
-            cx = (x1 + x2) // 2
-            photo = self._icon_cache.get(fid)
-            if photo is not None:
-                cv.create_image(cx, y1 + 31, image=photo, tags=(tag,))
-            else:
-                cv.create_text(
-                    cx,
-                    y1 + 31,
-                    text=food.get("emoji", "🍽️"),
-                    font=("Segoe UI Emoji", 20),
-                    tags=(tag,),
-                )
-
-            # Spoiler-free food name (never renders desc_i18n)
-            disp_name = self._tile_label(food)
-            cv.create_text(
-                cx,
-                y2 - 15,
-                text=disp_name,
-                fill="#3B1E1E",
-                font=("Microsoft JhengHei UI", 8, "bold"),
-                tags=(tag,),
-            )
-
-            # Discovery Stamp (ONLY rendered for favorite / disliked; normal tasted items do not draw a checkmark)
-            if badge == "favorite":
-                _draw_round_rect(
-                    cv,
-                    x2 - 44,
-                    y1 + 3,
-                    x2 - 3,
-                    y1 + 20,
-                    r=7,
-                    fill="#ff4081",
-                    outline="",
-                    tags=(tag,),
-                )
-                cv.create_text(
-                    x2 - 23,
-                    y1 + 11,
-                    text=self._tr("stamp_fav"),
-                    fill="#ffffff",
-                    font=("Microsoft JhengHei UI", 7, "bold"),
-                    tags=(tag,),
-                )
-            elif badge == "disliked":
-                _draw_round_rect(
-                    cv,
-                    x2 - 44,
-                    y1 + 3,
-                    x2 - 3,
-                    y1 + 20,
-                    r=7,
-                    fill="#7b1fa2",
-                    outline="",
-                    tags=(tag,),
-                )
-                cv.create_text(
-                    x2 - 23,
-                    y1 + 11,
-                    text=self._tr("stamp_disliked"),
-                    fill="#ffffff",
-                    font=("Microsoft JhengHei UI", 7, "bold"),
-                    tags=(tag,),
-                )
+            bar_x = gx0 + self.COLS * (self.TILE_W + self.GAP_X) - 2
+            track_h = self.VISIBLE_ROWS * (self.TILE_H + self.GAP_Y) - self.GAP_Y
+            _draw_round_rect(cv, bar_x, gy0, bar_x + 5, gy0 + track_h, r=2, fill=header_fill, outline="")
+            self._dyn["thumb"] = _draw_round_rect(cv, bar_x, gy0, bar_x + 5, gy0 + 5, r=2,
+                                                  fill=primary, outline="")
 
         # 5. Footer discovery legend bar (y = 616..642)
-        _draw_round_rect(
-            cv,
-            20,
-            h - 42,
-            w - 20,
-            h - 16,
-            r=10,
-            fill=header_fill,
-            outline=border_col,
-            width=1,
-            tags=("footer_bar",),
-        )
-        cv.create_text(
-            w // 2,
-            h - 29,
-            text=self._tr("legend"),
-            fill="#4A2535",
-            font=("Microsoft JhengHei UI", 8, "bold"),
-            tags=("footer_text",),
-        )
+        _draw_round_rect(cv, 20, h - 42, w - 20, h - 16, r=10, fill=header_fill, outline=border_col, width=1,
+                         tags=("footer_bar",))
+        cv.create_text(w // 2, h - 29, text=self._tr("legend"), fill="#4A2535",
+                       font=("Microsoft JhengHei UI", 8, "bold"), tags=("footer_text",))
 
         if self._font_scale < 0.999:
             for item in cv.find_all():
@@ -781,12 +640,148 @@ class FoodCafePanel:
                     except Exception:
                         pass
 
-        # Scale each freshly rendered item exactly once. Canvas.scale preserves
+        # Scale each freshly built item exactly once. Canvas.scale preserves
         # text point sizes and image sizes; the latter were loaded at physical DPI.
+        # Items moved later by _update_dynamic get pre-scaled coordinates.
         cv.scale("all", 0, 0, self.ui_scale, self.ui_scale)
         for item in cv.find_all():
             if cv.type(item) in ("polygon", "line", "rectangle", "oval"):
                 cv.itemconfigure(item, width=float(cv.itemcget(item, "width")) * self.ui_scale)
+
+    def _slot_box(self, slot: int) -> tuple[int, int, int, int]:
+        row, col = divmod(slot, self.COLS)
+        x1 = self.GRID_X0 + col * (self.TILE_W + self.GAP_X)
+        y1 = self.GRID_Y0 + row * (self.TILE_H + self.GAP_Y)
+        return x1, y1, x1 + self.TILE_W, y1 + self.TILE_H
+
+    def _update_dynamic(self, foods: list[dict]) -> None:
+        cv, k = self.canvas, self.ui_scale
+        theme = MEMBER_THEMES.get(self.char_key, MEMBER_THEMES["chorong"])
+
+        satiety = self._current_satiety()
+        cv.itemconfigure(self._dyn["satiety_label"],
+                         text=f"{self._tr('satiety_label')} {int(round(satiety))}%")
+        bx1, by1, bx2, by2 = self.BAR_X1, self.BAR_Y1, self.BAR_X2, self.BAR_Y2
+        fill_w = int((bx2 - bx1 - 4) * (satiety / 100.0))
+        bar = self._dyn["bar_fill"]
+        if fill_w > 6:
+            color = "#ef5350" if satiety >= SATIETY_FULL_THRESHOLD else theme["bar_fill"]
+            self._set_round_rect(bar, bx1 + 2, by1 + 2, bx1 + 2 + fill_w, by2 - 2, 6)
+            cv.itemconfigure(bar, fill=color, state="normal")
+        else:
+            cv.itemconfigure(bar, state="hidden")
+        full = satiety >= SATIETY_FULL_THRESHOLD
+        cv.itemconfigure(self._dyn["full_hint"], state="normal" if full else "hidden",
+                         tags=("satiety_full_hint",) if full else ())
+
+        done_count = len(self.outcomes.keys() & _VALID_FOOD_IDS)
+        cv.itemconfigure(self._dyn["pokedex_text"],
+                         text=self._tr("pokedex_label").format(done=done_count, total=len(FOOD_ITEMS)))
+
+        thumb = self._dyn.get("thumb")
+        if thumb is not None:
+            gx0, gy0 = self.GRID_X0, self.GRID_Y0
+            bar_x = gx0 + self.COLS * (self.TILE_W + self.GAP_X) - 2
+            track_h = self.VISIBLE_ROWS * (self.TILE_H + self.GAP_Y) - self.GAP_Y
+            rows_total = self._max_scroll + self.VISIBLE_ROWS
+            top = gy0 + track_h * self._scroll_row // rows_total
+            self._set_round_rect(thumb, bar_x, top, bar_x + 5, top + track_h * self.VISIBLE_ROWS // rows_total, 2)
+
+        first = self._scroll_row * self.COLS
+        page = foods[first:first + self.COLS * self.VISIBLE_ROWS]
+        self._load_food_icons([food["id"] for food in page])
+        for slot in range(self.COLS * self.VISIBLE_ROWS):
+            self._apply_slot(slot, page[slot] if slot < len(page) else None)
+
+    def _slot_spec(self, slot: int, food: Optional[dict]) -> dict[str, Optional[dict]]:
+        """Wanted options per tile item; ``None`` = hidden.  Design-pixel geometry."""
+        if food is None:
+            return {key: None for key in self._SLOT_KEYS}
+        fid = food["id"]
+        tags = (f"food_{fid}",)
+        badge = self.get_tile_badge(fid)
+        if badge == "favorite":
+            tile_fill, tile_border, border_w = "#fff0f5", "#ec407a", 2
+        elif badge == "disliked":
+            tile_fill, tile_border, border_w = "#f5f0ff", "#8e24aa", 2
+        else:
+            tile_fill, tile_border, border_w = "#ffffff", "#e6d5dc", 1
+        photo = self._icon_cache.get(fid)
+        stamp = badge in ("favorite", "disliked")
+        fav = badge == "favorite"
+        return {
+            "tile": {"fill": tile_fill, "outline": tile_border, "width": border_w * self.ui_scale, "tags": tags},
+            "image": {"image": photo, "tags": tags} if photo is not None else None,
+            "emoji": {"text": food.get("emoji", "🍽️"), "tags": tags} if photo is None else None,
+            # Spoiler-free food name (never renders desc_i18n)
+            "name": {"text": self._tile_label(food), "tags": tags},
+            # Discovery Stamp (ONLY for favorite / disliked; normal tasted items draw no checkmark)
+            "stamp": {"fill": "#ff4081" if fav else "#7b1fa2", "tags": tags} if stamp else None,
+            "stamp_text": ({"text": self._tr("stamp_fav" if fav else "stamp_disliked"), "tags": tags}
+                           if stamp else None),
+        }
+
+    _SLOT_KEYS = ("tile", "image", "emoji", "name", "stamp", "stamp_text")
+
+    def _create_slot_item(self, slot: int, key: str, opts: dict) -> int:
+        """Create one tile item in final (scaled) coordinates with its options in one call."""
+        cv, k = self.canvas, self.ui_scale
+        x1, y1, x2, y2 = self._slot_box(slot)
+        cx = (x1 + x2) // 2
+        if key == "tile":
+            return cv.create_polygon(*self._scaled(*self._round_rect_points(x1, y1, x2, y2, 14)),
+                                     smooth=True, **opts)
+        if key == "image":
+            return cv.create_image(cx * k, (y1 + 31) * k, **opts)
+        if key == "emoji":
+            return cv.create_text(cx * k, (y1 + 31) * k, font=self._fit_font(("Segoe UI Emoji", 20)), **opts)
+        if key == "name":
+            return cv.create_text(cx * k, (y2 - 15) * k, fill="#3B1E1E",
+                                  font=self._fit_font(("Microsoft JhengHei UI", 8, "bold")), **opts)
+        if key == "stamp":
+            return cv.create_polygon(*self._scaled(*self._round_rect_points(x2 - 44, y1 + 3, x2 - 3, y1 + 20, 7)),
+                                     smooth=True, outline="", width=k, **opts)
+        return cv.create_text((x2 - 23) * k, (y1 + 11) * k, fill="#ffffff",
+                              font=self._fit_font(("Microsoft JhengHei UI", 7, "bold")), **opts)
+
+    def _apply_slot(self, slot: int, food: Optional[dict]) -> None:
+        """Bring tile ``slot`` to ``food`` touching only items/options that changed."""
+        cv = self.canvas
+        items = self._slots[slot]
+        current = self._slot_state[slot]
+        for key, wanted in self._slot_spec(slot, food).items():
+            have = current.get(key)
+            if wanted is None:
+                if have is not None:
+                    cv.itemconfigure(items[key], state="hidden", tags=())
+                    current[key] = None
+                continue
+            if key not in items:
+                items[key] = self._create_slot_item(slot, key, dict(wanted))
+                current[key] = dict(wanted)
+                continue
+            changed = {opt: val for opt, val in wanted.items() if have is None or have.get(opt) != val}
+            if have is None:
+                changed["state"] = "normal"
+            if changed:
+                cv.itemconfigure(items[key], **{opt: ("" if val is None else val) for opt, val in changed.items()})
+            current[key] = dict(wanted)
+
+    def _fit_font(self, font: tuple) -> tuple:
+        """Font for a tile item, shrunk like the chrome's fonts when the panel is fitted."""
+        if self._font_scale >= 0.999:
+            return font
+        fitted = self._fitted_fonts.get(font)
+        if fitted is None:
+            try:
+                actual = tkfont.Font(root=self.window, font=font).actual()
+                size = self._fpt(abs(int(actual.get("size", 8))))
+                family = actual.get("family", "Microsoft JhengHei UI")
+                fitted = (family, size, "bold") if actual.get("weight", "normal") == "bold" else (family, size)
+            except Exception:
+                fitted = font
+            self._fitted_fonts[font] = fitted
+        return fitted
 
     def _on_wheel(self, event: tk.Event) -> None:
         self.scroll_rows(-1 if event.delta > 0 else 1)
@@ -859,8 +854,13 @@ class FoodCafePanel:
         except tk.TclError:
             pass
         # The closed panel sits in Tk-callback cycles until a full gc pass; drop its
-        # 56 food icons now instead (2026-11-22: +56 Tk images per open in the combo run).
+        # food icons and slot-state image references now instead (2026-11-22: +56 Tk
+        # images per open; _slot_state also holds {"image": PhotoImage} per visible slot).
         self._icon_cache.clear()
+        self._slot_state.clear()
+        self._slots.clear()
+        self._dyn.clear()
+        self._fitted_fonts.clear()
         if self.on_close is not None:
             try:
                 self.on_close()

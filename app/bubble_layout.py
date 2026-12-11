@@ -103,44 +103,84 @@ def layout_lines(
     if not math.isfinite(emoji_width) or emoji_width < 0:
         raise ValueError("emoji_width must be finite and nonnegative")
 
-    def width(clusters: list[str]) -> float:
-        total = 0.0
-        run: list[str] = []
-        for cluster in clusters:
-            if is_emoji(cluster):
-                if emoji_width > max_width:
-                    raise ValueError("emoji_width exceeds max_width; reduce icon size")
-                if run:
-                    value = measure("".join(run))
-                    if not math.isfinite(value) or value < 0:
-                        raise ValueError("measure must return finite nonnegative widths")
-                    total += value
-                    run.clear()
-                total += emoji_width
-            else:
-                run.append(cluster)
-        if run:
-            value = measure("".join(run))
+    # Same results as appending one cluster at a time and re-measuring the whole
+    # pending line after every append (the original greedy rule), but the first
+    # overflowing cluster of each line is found by galloping + binary search, and
+    # every distinct run is measured once.  This relies on a line never getting
+    # narrower when a cluster is appended, which holds for Tk font metrics.
+    # Long notices drop from ~1 measure per cluster per candidate width to a few
+    # per line (975 chars: thousands of Tk round trips -> a few hundred).
+    memo: dict[str, float] = {}
+
+    def run_width(run: str) -> float:
+        value = memo.get(run)
+        if value is None:
+            value = measure(run)
             if not math.isfinite(value) or value < 0:
                 raise ValueError("measure must return finite nonnegative widths")
-            total += value
-        return total
+            memo[run] = value
+        return value
 
     lines: list[tuple[str, ...]] = []
     for paragraph in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        pending: list[str] = []
-        for cluster in iter_clusters(paragraph):
-            pending.append(cluster)
-            while width(pending) > max_width:
-                if len(pending) == 1:
-                    lines.append(tuple(pending))
-                    pending.clear()
+        clusters = list(iter_clusters(paragraph))
+        emoji = [is_emoji(c) for c in clusters]
+        if emoji_width > max_width and any(emoji):
+            raise ValueError("emoji_width exceeds max_width; reduce icon size")
+        n = len(clusters)
+
+        def fits(start: int, end: int) -> bool:
+            """width(clusters[start:end]) <= max_width (end > start)."""
+            total, run_start = 0.0, start
+            for i in range(start, end):
+                if emoji[i]:
+                    if i > run_start:
+                        total += run_width("".join(clusters[run_start:i]))
+                    total += emoji_width
+                    run_start = i + 1
+            if end > run_start:
+                total += run_width("".join(clusters[run_start:end]))
+            return total <= max_width
+
+        start, end, guess = 0, 0, 1  # pending = clusters[start:end] fits (or is empty)
+        while end < n:
+            # Smallest e in (end, n] with clusters[start:e] overflowing, if any.
+            lo = end                 # clusters[start:lo] is known to fit
+            probe = min(n, max(end + 1, start + guess))
+            hi = None
+            step = 1
+            while True:
+                if fits(start, probe):
+                    lo = probe
+                    if probe == n:
+                        break
+                    probe = min(n, probe + step)
+                    step *= 2
+                else:
+                    hi = probe
+                    break
+            if hi is None:           # the rest of the paragraph fits on this line
+                end = n
+                break
+            while hi - lo > 1:       # invariant: [start:lo] fits, [start:hi] overflows
+                mid = (lo + hi) // 2
+                if fits(start, mid):
+                    lo = mid
+                else:
+                    hi = mid
+            end = hi
+            line_start = start
+            while end > start and not fits(start, end):
+                if end - start == 1:
+                    lines.append((clusters[start],))
+                    start = end
                     break
                 # Last whitespace among the fitting prefix is the preferred break.
-                split = next((i + 1 for i in range(len(pending) - 2, -1, -1)
-                              if pending[i].isspace()), len(pending) - 1)
-                lines.append(tuple(pending[:split]))
-                pending = pending[split:]
-        if pending or not paragraph:
-            lines.append(tuple(pending))
+                split = next((i + 1 for i in range(end - 2, start - 1, -1)
+                              if clusters[i].isspace()), end - 1)
+                lines.append(tuple(clusters[start:split]))
+                start = split
+            guess = max(1, start - line_start)
+        if end > start or not paragraph:
+            lines.append(tuple(clusters[start:end]))
     return tuple(lines)

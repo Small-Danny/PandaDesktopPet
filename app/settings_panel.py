@@ -790,13 +790,10 @@ class SettingsPanel:
             from app.cursor_manager import apply_cursor_to_widgets
 
             apply_cursor_to_widgets((self.window, self.canvas, self.interval_entry, self.msg_entry), cursor_key)
+        # Tk's Canvas.scale() already scales embedded window items' width/height
+        # (tkCanvWind.c ScaleWinItem), so they must NOT be multiplied again here;
+        # doing so made the entries ui_scale² large on 125%/150%/200% displays.
         scale_canvas(c, self.ui_scale)
-        for item in c.find_all():
-            if c.type(item) == "window":
-                for opt in ("width", "height"):
-                    raw_val = c.itemcget(item, opt)
-                    if raw_val:
-                        c.itemconfigure(item, **{opt: round(float(raw_val) * self.ui_scale)})
         self._rendered_signature = (self.active_tab, self.char_key, self.lang)
 
     def _render_appearance_tab(self, c: tk.Canvas, theme: dict[str, str], fam: str) -> None:

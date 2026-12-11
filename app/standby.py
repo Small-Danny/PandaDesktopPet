@@ -80,7 +80,7 @@ from app.resource_store import (
 )
 from app.engine.contracts import BASE_ACTIONS
 from app.action_cache import LazyPhotoList
-from app.sprites import DIRECTIONAL_WALK_LEFT, MemberSprites, SpriteLibrary
+from app.sprites import CANVAS_SRC, SOURCE_PX, DIRECTIONAL_WALK_LEFT, MemberSprites, SpriteLibrary, prepare_member
 from app.storage.settings import VALID_STANDBY_CLOCK_POSITIONS
 from app.i18n import format_long_date, get_member_short_name, t
 
@@ -305,6 +305,7 @@ PAUSE_ONCE_THEN_CHEER = frozenset({   # ends mid-air / mid-reveal: cheer for the
 ACTION_LOAD_DELAY_MS = 60        # the parade is on screen before the standby actions load
 ACTION_LOAD_STEP_MS = 15         # one action per step keeps the parade moving meanwhile
 PREPARED_CACHE_BYTES = 64 * 1024 * 1024
+STANDBY_ACTION_BYTES = 64 * 1024 * 1024
 
 
 class _PreparedImageCache:
@@ -911,6 +912,14 @@ def _iter_prepare_action_pil(library, spec, scale, yield_fn=None):
     return frames, feet
 
 
+def _prepare_standby_action(library, member, name, yield_fn=None):
+    spec = library.registry.resolve(member, name)
+    if spec is None or spec.action != name:
+        return None
+    frames = _prepare_action_pil(library, spec, _measure_member_scale(library, member), yield_fn)
+    return (spec, frames) if frames is not None else None
+
+
 def _lower_current_thread_priority() -> None:
     """Best-effort BELOW_NORMAL priority for Windows background warmup worker."""
     try:
@@ -1184,6 +1193,9 @@ class PandaStandbyOverlay:
         lock_probe: Callable[[], bool | None] | None = None,
         clock_position: str = "top_right",
         display_px: int | None = None,
+        submit_sprite=None,
+        discard_sprites=None,
+        registry=None,
     ) -> None:
         self.parent = parent
         self.lang = lang
@@ -1201,6 +1213,11 @@ class PandaStandbyOverlay:
         self.clock_position = clock_position if clock_position in VALID_STANDBY_CLOCK_POSITIONS else "top_right"
         self.pure_view = False
         self._gen = 1
+        self._submit_sprite = submit_sprite
+        self._discard_sprites = discard_sprites
+        self._sprite_registry = registry
+        self._base_queue = []
+        self._retained_scene_bytes = 0
 
         self.rng = random.Random()
         self.max_performers = MAX_PAUSE_PERFORMERS
@@ -1273,10 +1290,11 @@ class PandaStandbyOverlay:
         self.covers: list[dict] = []
         self._build_card()
         self._draw_scene()
-        try:
-            self.win.update_idletasks()
-        except tk.TclError:
-            pass
+        if self._submit_sprite is None:
+            try:
+                self.win.update_idletasks()
+            except tk.TclError:
+                pass
 
         # 2. All 5 Pandas Parade System ("bg" already below "ui")
         self.member_sprites: list[dict] = []
@@ -1306,7 +1324,11 @@ class PandaStandbyOverlay:
         self._scene_tick()
         self._restart_hint_fade()
         self._later("lock_watch", LOCK_WATCH_MS, self._watch_real_lock)
-        self._queue_action_loading()
+        if self._submit_sprite is None:
+            self._queue_action_loading()
+        else:
+            self._base_queue = sorted(self.pandas, key=lambda panda: panda["key"] != self.char_key)
+            self._later("load_base", 1, self._load_next_base)
 
     # ------------------------------------------------------------------ other monitors
     def _make_cover(self, bounds) -> dict:
@@ -1597,24 +1619,27 @@ class PandaStandbyOverlay:
         self.pandas: list[dict] = []
         # Same registry sprites as the desktop pet, height-equalized so all five
         # members look the same size side by side (see sprites.BODY_PX).
+        asynchronous = getattr(self, "_submit_sprite", None) is not None
         library = SpriteLibrary(resource_dir(), display_px=self.sprite_px,
-                                binary_alpha=STANDBY_BINARY_ALPHA, edge_refine=STANDBY_EDGE_REFINE)
+                                binary_alpha=STANDBY_BINARY_ALPHA, edge_refine=STANDBY_EDGE_REFINE,
+                                registry=getattr(self, "_sprite_registry", None))
         self._library = library
         for key, display_name, tag_col in MEMBER_ROSTER:
             sprites = None
             walk_frames: list[tk.PhotoImage] = []
             flipped_frames: list[tk.PhotoImage] = []
             cheer_frames: list[tk.PhotoImage] = []
-            try:
-                sprites = self._member_sprites(library, key)
-                walk_frames = sprites.get("walk")
-                flipped_frames = sprites.get("walk", -1)
-                cheer_frames = sprites.get("cheer")
-            except Exception:
-                log.exception("standby: cannot load sprites for %s", key)
+            if not asynchronous:
+                try:
+                    sprites = self._member_sprites(library, key)
+                    walk_frames = sprites.get("walk")
+                    flipped_frames = sprites.get("walk", -1)
+                    cheer_frames = sprites.get("cheer")
+                except Exception:
+                    log.exception("standby: cannot load sprites for %s", key)
 
             # Fallback to active pet frames if disk loading failed
-            if not walk_frames and "walk" in self.frames and self.frames["walk"]:
+            if not asynchronous and not walk_frames and self.frames.get("walk"):
                 walk_frames = self.frames["walk"]
                 flipped_frames = self.flipped_walk_frames
             if not flipped_frames:
@@ -1635,7 +1660,8 @@ class PandaStandbyOverlay:
                 "left_walk_ms": sprites.frame_ms("walk", -1, PANDA_TICK_MS) if sprites is not None else PANDA_TICK_MS,
                 "cheer": cheer_frames,
                 "actions": {},      # filled by _load_next_action once the parade is on screen
-                "pw": walk_frames[0].width() if walk_frames else self.sprite_px,
+                "pw": walk_frames[0].width() if walk_frames else round(
+                    self.sprite_px * CANVAS_SRC[0] / SOURCE_PX),
                 "ph": walk_frames[0].height() if walk_frames else self.sprite_px,
             })
 
@@ -1677,6 +1703,31 @@ class PandaStandbyOverlay:
     def _member_sprites(self, library: SpriteLibrary, member: str) -> MemberSprites:
         """Reuse prepared PIL frames through the same loader as desktop sprites."""
         return library.load_member(member, self.win)
+
+    def _load_next_base(self) -> None:
+        if not self.running:
+            return
+        if not self._base_queue:
+            self._queue_action_loading()
+            return
+        panda = self._base_queue[0]
+        member = panda["key"]
+        key = ("standby", id(self), "base", member)
+
+        def ready(result):
+            self._base_queue.pop(0)
+            if result is not None:
+                sprites = self._library.install_member(member, self.win, result)
+                walk = sprites.get("walk")
+                panda.update(walk=walk, flipped_walk=sprites.get("walk", -1),
+                             cheer=sprites.get("cheer"),
+                             left_walk_offset=sprites.offset("walk", -1),
+                             left_walk_ms=sprites.frame_ms("walk", -1, PANDA_TICK_MS))
+            self._later("load_base", 1, self._load_next_base)
+
+        if not self._submit_sprite(key, ready, prepare_member, self._library.preparation_copy(), member,
+                                   urgent=True):
+            self._later("load_base", 25, self._load_next_base)
 
     def _member_scale(self, library: SpriteLibrary, member: str) -> float:
         """The member's equal scale (the walk pipeline's), measured once per window."""
@@ -1765,6 +1816,9 @@ class PandaStandbyOverlay:
                 a for a in self._wanted_actions(library, panda["key"]) if a not in panda["actions"] and a not in skip]
             if missing:
                 name = missing[0]
+                if getattr(self, "_submit_sprite", None) is not None:
+                    self._schedule_prepared_standby_action(library, panda, name)
+                    return True
                 jobs = getattr(self, "_action_jobs", None)
                 if jobs is not None:
                     job_key = (panda["key"], name)
@@ -1802,12 +1856,32 @@ class PandaStandbyOverlay:
             queue.pop(0)
         return False
 
+    def _schedule_prepared_standby_action(self, library, panda, name) -> None:
+        member = panda["key"]
+        key = ("standby", id(self), "action", self._gen, member, name)
+
+        def ready(result):
+            if result is not None:
+                spec, prepared = result
+                retained = sum(im.width * im.height * 8 for im in prepared[0])
+                if self._retained_scene_bytes + retained <= STANDBY_ACTION_BYTES:
+                    panda["actions"][name] = self._action_entry(library, spec, prepared)
+                    self._retained_scene_bytes += retained
+            if name not in panda["actions"]:
+                self._unloadable[member].add(name)
+            if not (self.scene == FORTUNE_ROOM_SCENE and member == "eunji"):
+                self._action_queue.append(self._action_queue.pop(0))
+
+        self._submit_sprite(key, ready, _prepare_standby_action, library.preparation_copy(), member, name)
+
     def actions_loading(self) -> bool:
         """True until every member's standby actions for this scene are loaded."""
         return bool(getattr(self, "_action_queue", None))
 
     def finish_action_loading(self) -> None:
-        """Load whatever is still queued right now (a stop needs the actions it may pick)."""
+        """Explicit drain for callers using the synchronous overlay adapter."""
+        if getattr(self, "_submit_sprite", None) is not None:
+            return
         aid = self._after_ids.pop("load_actions", None)
         if aid is not None:
             try:
@@ -1831,7 +1905,7 @@ class PandaStandbyOverlay:
         costume = COSTUME_SCENES.get(self.scene)
         fest = festival_on(self.today)
         fest_action = fest.action if fest is not None else None
-        if fest_action and not christmas and not costume:
+        if fest_action and not christmas and not costume and getattr(self, "_submit_sprite", None) is None:
             self._load_festival_action(fest_action)
         if christmas:   # in its season all five stop in the same Christmas set (cheering is the everyday one)
             shared = [s for s in CHRISTMAS_SETS if all(s in names for names in options.values())]
@@ -1981,6 +2055,10 @@ class PandaStandbyOverlay:
         self.scene = name
         if not self.running:
             return
+        if prev_scene != name and getattr(self, "_submit_sprite", None) is not None:
+            self._retained_scene_bytes = 0
+            for panda in self.pandas:
+                panda["actions"].clear()
         self.pause_plan = {key: None for key in getattr(self, "pause_plan", {})}   # the old scene's acts end
         self._load_scene_actions()
         if self.scene in STAGE_SCENES:
@@ -1991,6 +2069,12 @@ class PandaStandbyOverlay:
         self._restart_hint_fade()
 
     def _load_scene_actions(self) -> None:
+        if getattr(self, "_submit_sprite", None) is not None:
+            self._gen += 1
+            self._discard_sprites(lambda key: key[:3] == ("standby", id(self), "action"))
+            if not self._base_queue:
+                self._queue_action_loading()
+            return
         if self.scene in STAGE_SCENES and hasattr(self, "_action_jobs") and getattr(self, "pandas", None):
             self._queue_action_loading()
             return
@@ -2091,7 +2175,8 @@ class PandaStandbyOverlay:
         if library is None or not getattr(self, "pandas", None):
             return
         if hasattr(self, "_action_jobs"):
-            self._queue_action_loading()
+            if not getattr(self, "_base_queue", None):
+                self._queue_action_loading()
             return
         for p in self.pandas:
             if not p.get("walk"):
@@ -3337,6 +3422,9 @@ class PandaStandbyOverlay:
             return
         self._gen = getattr(self, "_gen", 1) + 1
         self.running = False
+        if getattr(self, "_discard_sprites", None) is not None:
+            self._discard_sprites(lambda key: key[:2] == ("standby", id(self)))
+            self._base_queue.clear()
         for steps, _spec in getattr(self, "_action_jobs", {}).values():
             steps.close()
         getattr(self, "_action_jobs", {}).clear()

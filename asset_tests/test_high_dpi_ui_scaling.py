@@ -177,7 +177,7 @@ class HighDpiUiScalingTests(unittest.TestCase):
                     )
                     self.addCleanup(panel.close)
                     self.assertEqual(panel.w, round(600 * scale))
-                    self.assertEqual(panel.h, round(744 * scale))
+                    self.assertEqual(panel.h, round(812 * scale))
                     self._assert_all_text_inside_canvas(panel.canvas, panel.w, panel.h, f"settings_{tab}_{lang}")
 
     def test_context_menu_and_drawer_scale_at_192_dpi(self) -> None:

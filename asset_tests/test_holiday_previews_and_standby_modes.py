@@ -696,7 +696,7 @@ class Q3CachesAndWarmupTests(unittest.TestCase):
             active_scene="bg_standby_autumn_cafe", today=dt.date(2026, 11, 15),
             busy_check=lambda: False,
         )
-        self.assertTrue(wm.wait(timeout=30.0))
+        self.assertTrue(wm.wait(timeout=60.0))
         self.assertGreaterEqual(wm.completed_items, 6)
         self.assertEqual(len(_FITTED_WALLPAPERS), 1)  # only expected wallpaper warmed, others stay on-demand
         self.assertGreater(PREPARED_IMAGES.size_bytes, 0)

@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import logging
 import statistics
+import threading
 import tkinter as tk
+from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -26,7 +28,7 @@ from PIL import Image, ImageTk
 
 from app.engine.contracts import BASE_ACTIONS
 from app.resource_store import resource_store
-from app.action_cache import LazyPhotoList
+from app.action_cache import LazyPhotoList, image_bytes
 from app.sprite_polish import alpha_bleed, polish_frame, prepare_ulw_source
 from app.visual_calibration import action_scale
 
@@ -59,6 +61,104 @@ SOURCE_PX = 256
 SOURCE_ANCHOR = (128, 244)
 BODY_PX = 220                     # target visible height in source px (Chorong's)
 CANVAS_SRC = (296, SOURCE_PX)     # shared canvas in source px (w, h)
+MEMBER_CACHE_BYTES = 64 * 1024 * 1024
+MEMBER_CACHE_LIMIT = 3
+
+
+class _PreparationCancelled(BaseException):
+    pass
+
+
+class SpritePreparationWorker:
+    """One pure-PIL producer, a bounded request queue and a single result slot."""
+
+    MAX_REQUESTS = 8
+
+    def __init__(self) -> None:
+        self._ready = threading.Condition()
+        self._requests = OrderedDict()
+        self._active = None
+        self._result = None
+        self._closed = False
+        self._thread = None
+
+    def submit(self, key, prepare, args, *, urgent=False) -> bool:
+        with self._ready:
+            if self._closed:
+                return False
+            if key not in self._requests and len(self._requests) >= self.MAX_REQUESTS:
+                if not urgent:
+                    return False
+                self._requests.popitem(last=True)
+            self._requests[key] = (prepare, args)
+            if urgent:
+                self._requests.move_to_end(key, last=False)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="SpritePreparation", daemon=True)
+                self._thread.start()
+            self._ready.notify()
+            return True
+
+    def take(self):
+        with self._ready:
+            result = self._result
+            self._result = None
+            self._ready.notify()
+            return result
+
+    def discard(self, predicate) -> None:
+        with self._ready:
+            for key in tuple(self._requests):
+                if predicate(key):
+                    del self._requests[key]
+            if self._active is not None and predicate(self._active):
+                self._active = None
+            if self._result is not None and predicate(self._result[0]):
+                self._result = None
+            self._ready.notify()
+
+    def request_shutdown(self) -> None:
+        with self._ready:
+            self._closed = True
+            self._requests.clear()
+            self._active = self._result = None
+            self._ready.notify()
+
+    def join(self) -> None:
+        if self._thread is not None:
+            self._thread.join()
+
+    def _check_active(self) -> None:
+        with self._ready:
+            if self._active is None:
+                raise _PreparationCancelled()
+
+    def _run(self) -> None:
+        while True:
+            with self._ready:
+                self._ready.wait_for(lambda: self._closed or (self._requests and self._result is None))
+                if self._closed:
+                    return
+                key, (prepare, args) = self._requests.popitem(last=False)
+                self._active = key
+            value = None
+            try:
+                value = prepare(*args, yield_fn=self._check_active)
+            except _PreparationCancelled:
+                pass
+            except Exception:
+                log.exception("Sprite preparation failed for %s", key)
+            with self._ready:
+                if self._active is not None:
+                    self._result = (key, value)
+                self._active = None
+            del value, prepare, args
+
+
+def prepare_member(library, member, yield_fn=None):
+    from app.standby import _prepare_member_pil
+    prepared, source = _prepare_member_pil(library, member, yield_fn=yield_fn)
+    return prepared, source, library._directional_placement.get(member)
 
 
 @dataclass
@@ -71,6 +171,11 @@ class MemberSprites:
     _flipped_pil: dict[str, list[Image.Image]] = field(default_factory=dict, repr=False)
     offsets: dict[str, tuple[int, int]] = field(default_factory=dict, repr=False)
     durations: dict[str, float] = field(default_factory=dict, repr=False)
+
+    def retained_bytes(self) -> int:
+        # Reserve Tk and mirrored pixel capacity even before the first frame is drawn.
+        factor = 2 if self.member in MIRROR_UNSAFE else 4
+        return factor * sum(image_bytes(im) for frames in self._pil.values() for im in frames)
 
     def flipped(self, action: str) -> list[tk.PhotoImage]:
         """Left-facing frames, created lazily."""
@@ -206,7 +311,8 @@ class SpriteLibrary:
         self.polish = polish
         self.binary_alpha = binary_alpha
         self.edge_refine = bool(edge_refine)
-        self._members: dict[str, MemberSprites] = {}
+        self._members: OrderedDict[str, MemberSprites] = OrderedDict()
+        self.active_member: str | None = None
         self._directional_placement: dict[str, tuple[tuple[int, int], float]] = {}
         self._peer_library: Optional["SpriteLibrary"] = None
         self.registry = None
@@ -241,7 +347,8 @@ class SpriteLibrary:
         peer.polish = self.polish
         peer.binary_alpha = target
         peer.edge_refine = bool(self.edge_refine)
-        peer._members = {}
+        peer._members = OrderedDict()
+        peer.active_member = self.active_member
         peer._directional_placement = {}
         peer._peer_library = self
         peer.registry = self.registry
@@ -331,17 +438,40 @@ class SpriteLibrary:
     def load_member(self, member: str, master: tk.Misc) -> MemberSprites:
         """Load (or return cached) right-facing PhotoImages for the 4 base actions."""
         if member in self._members:
+            self._members.move_to_end(member)
             return self._members[member]
-        from app.standby import _prepare_member_pil
-        prepared, source = _prepare_member_pil(self, member)
+        return self.install_member(member, master, prepare_member(self, member))
+
+    def preparation_copy(self) -> "SpriteLibrary":
+        """Snapshot options and share only thread-safe pure-data registry and source cache."""
+        worker = object.__new__(SpriteLibrary)
+        worker.resource_root = self.resource_root
+        worker.display_px, worker.equalize, worker.polish = self.display_px, self.equalize, self.polish
+        worker.binary_alpha, worker.edge_refine = self.binary_alpha, self.edge_refine
+        worker.registry, worker.cache = self.registry, self.cache
+        worker._directional_placement = {}
+        return worker
+
+    def install_member(self, member: str, master: tk.Misc, result) -> MemberSprites:
+        prepared, source, placement = result
         frames = {a: LazyPhotoList(ims, master, factory=ImageTk.PhotoImage) for a, ims in prepared.items()}
         sprites = MemberSprites(member, frames, source, _pil=prepared)
-        if member in self._directional_placement:
-            offset, duration = self._directional_placement[member]
+        if placement is not None:
+            offset, duration = placement
             sprites.offsets["walk_left"] = offset
             sprites.durations["walk_left"] = duration
         self._members[member] = sprites
+        self._members.move_to_end(member)
+        for old in tuple(self._members):
+            if len(self._members) <= MEMBER_CACHE_LIMIT and self.retained_member_bytes() <= MEMBER_CACHE_BYTES:
+                break
+            if old != self.active_member:
+                del self._members[old]
+                self._directional_placement.pop(old, None)
         return sprites
+
+    def retained_member_bytes(self) -> int:
+        return sum(sprites.retained_bytes() for sprites in self._members.values())
 
     @staticmethod
     def _equal_scale(member: str, pil: dict[str, list[Image.Image]]) -> float:

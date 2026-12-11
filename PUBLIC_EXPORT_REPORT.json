@@ -51,12 +51,12 @@
     {
       "path": "app/action_cache.py",
       "source_path": "app/action_cache.py",
-      "sha256": "d913ead050e6e0e1b59790d63827e67fe3a92f015bcbacfeb1784bbfa03d1b07"
+      "sha256": "d96f72a048c6ba472c855d4bf9e8663ba7c12219fa04d15314d531fb79fc5f5e"
     },
     {
       "path": "app/action_frames.py",
       "source_path": "app/action_frames.py",
-      "sha256": "66a7a24e4da18c97019623df1d3842993a5623563a94b25071becc8ba3a0ae47"
+      "sha256": "bc0f81b248df405c7bcdcbb2abdc3d23733dfccb691d12cd43c49ce07fcd8dc6"
     },
     {
       "path": "app/anniversary_scene.py",
@@ -76,7 +76,7 @@
     {
       "path": "app/bubble.py",
       "source_path": "app/bubble.py",
-      "sha256": "deade56933c8bb928a8d3df9a49bd1c4f269333e599e9e1a02686ba9f8c5ad71"
+      "sha256": "e6255e87cc17116f3ffc654306b43463db356fde558b28a5638d4ca82ef568ca"
     },
     {
       "path": "app/bubble_art.py",
@@ -86,7 +86,7 @@
     {
       "path": "app/bubble_layout.py",
       "source_path": "app/bubble_layout.py",
-      "sha256": "9dbf8ea231129c5f7bba37f5126f099ca9a39805b169d9af4409bd4850d93b2e"
+      "sha256": "c79e7c02e899de35b3832105026a4c38522057645a2e98cf801b9080e96e23ec"
     },
     {
       "path": "app/bubble_themes.py",
@@ -111,7 +111,7 @@
     {
       "path": "app/desktop_warmup.py",
       "source_path": "app/desktop_warmup.py",
-      "sha256": "07235695727e05a2983d25b03be4b522dc5cb9db9e8df0db06a668d920fd2bff"
+      "sha256": "2b235a45b0fbd6c73e6955594c68bc9bd67e90d04a3b647403862fdfd1234b24"
     },
     {
       "path": "app/dome_stage.py",
@@ -171,7 +171,7 @@
     {
       "path": "app/food_panel.py",
       "source_path": "app/food_panel.py",
-      "sha256": "528f1eb8965a0cf88922854c56f26badcf4a447482d00110144d77e0b1db2941"
+      "sha256": "26c1a1374043f2fa825f7756797b7c201f1214c3ccbaf96142c84bc7ef988f81"
     },
     {
       "path": "app/foods.py",
@@ -211,7 +211,7 @@
     {
       "path": "app/main.py",
       "source_path": "app/main.py",
-      "sha256": "3677a0bacb79dc5face71af5348915e91caed88eadccfef47c61789034b50f61"
+      "sha256": "2dd4b4a214b0a8567f5404f08f09499e1c55e8b68c5471322264ec1f5f95ca6d"
     },
     {
       "path": "app/new_year_countdown.py",
@@ -226,7 +226,7 @@
     {
       "path": "app/notifications.py",
       "source_path": "app/notifications.py",
-      "sha256": "e4b718941c769c5d695f3b5f98ee901e2b4aba94c581a42f076d705dd7982d7f"
+      "sha256": "6e61dc9d4d06a1a679b7e5d473d12bbf51cdeeebe8600f2ce5b1f7415df1532b"
     },
     {
       "path": "app/paths.py",
@@ -241,7 +241,7 @@
     {
       "path": "app/pink_context_menu.py",
       "source_path": "app/pink_context_menu.py",
-      "sha256": "7af84d648e16a8e5632fbf8e9322308b15faaaf5478e8ac99158b554653aab17"
+      "sha256": "452b3a00f2c977e80016f78bc73ef66769adf9328f131cbc8779f3bb82b32f82"
     },
     {
       "path": "app/platform/__init__.py",
@@ -251,7 +251,7 @@
     {
       "path": "app/platform/layered_surface.py",
       "source_path": "app/platform/layered_surface.py",
-      "sha256": "6f77f7c13ad6d45fd94697d9970748440415aa4798603a4c100b5bfe6de9d843"
+      "sha256": "b063f0900334bfbc51319a281e9b32978860f00bc9c65c2ce1265f953c12984d"
     },
     {
       "path": "app/platform/win32.py",
@@ -266,32 +266,32 @@
     {
       "path": "app/resource_store.py",
       "source_path": "app/resource_store.py",
-      "sha256": "df94fbeb2846bbcad6b1afd9ead0c85e7b39a74af8a6cf29066fd42759d1f4b9"
+      "sha256": "d55844b04ce40156a9bc2bc4f38eb782753135cae24088a39b237c46240a85b4"
     },
     {
       "path": "app/settings_panel.py",
       "source_path": "app/settings_panel.py",
-      "sha256": "a29a011e9863cf028a7cccc6afc21f3498fbac1df6a80469e03cadfe6f24c3db"
+      "sha256": "5e7384dfbe5431829376bb55baabbc72e4edc4d7aeab0bc1e1ed28831038cb45"
     },
     {
       "path": "app/sprite_polish.py",
       "source_path": "app/sprite_polish.py",
-      "sha256": "38d6f355aef693751ebac81ff065c200d4a476434efd3201e8610e570da27c1d"
+      "sha256": "825517c7bd5a9a72aaa7ae311318254d3b8380ffd0ab5e4856072792c2579ba7"
     },
     {
       "path": "app/sprites.py",
       "source_path": "app/sprites.py",
-      "sha256": "c5920e4e8c9d00394380ffe6d71e70a92c07ae08ef84445bc8a73bc6ddb93a4d"
+      "sha256": "897a359b945454256acec16cee681c654167db7f8bb4c11e34e59ade0f85dbb0"
     },
     {
       "path": "app/standby.py",
       "source_path": "app/standby.py",
-      "sha256": "f569270d8d1493c6f27b737a55d9f0062d2b0be9103e79be3212dff7938a64e9"
+      "sha256": "bd78847d394aa95e5c53f418a634b17bfb0522ba9d4bb9693179a49e5a8690da"
     },
     {
       "path": "app/status_card.py",
       "source_path": "app/status_card.py",
-      "sha256": "39742ed33d6943fd77a1d6b9de663035808bbae6bbb6b8bd4594e40a21c85207"
+      "sha256": "05c326508ad7a8fce18ec02c97bea575d680ed0344a525e38a2340ce804708e5"
     },
     {
       "path": "app/storage/__init__.py",
@@ -356,7 +356,7 @@
     {
       "path": "installer/PandaDesktopPet.iss",
       "source_path": "installer/PandaDesktopPet.iss",
-      "sha256": "261926eb5dec4519dbb8a56b7b0216f1a1b20b2030bcc805a89ecc8c9c2ab8f6"
+      "sha256": "4189c7e9118fda1c76886d745cc34e22d18c6eedded7e54f0cab647715266ebd"
     },
     {
       "path": "requirements-build.txt",
@@ -414,6 +414,11 @@
       "sha256": "c74afde7c5affe140c243a32a92d6abbfee30cbcab933c3f85bb728ab2276c8d"
     },
     {
+      "path": "asset_tests/test_async_sprite_preparation.py",
+      "source_path": "tests/test_async_sprite_preparation.py",
+      "sha256": "b05443f6b9bb9828f793212fbe6984146a16728482bb3f582dc5d775c5cbbb76"
+    },
+    {
       "path": "tests/test_auto_schedule_rollover.py",
       "source_path": "tests/test_auto_schedule_rollover.py",
       "sha256": "f15078861197aeeec699e7fb1c969a8e16b373315235970e40e3ddf10ac2ecf2"
@@ -432,6 +437,11 @@
       "path": "tests/test_bubble_chips_layout.py",
       "source_path": "tests/test_bubble_chips_layout.py",
       "sha256": "cd4abb6c5496b05d74aa3eec72f1d7b2222cec12a0ea72704d84f0e382cda5d9"
+    },
+    {
+      "path": "asset_tests/test_bubble_food_perf.py",
+      "source_path": "tests/test_bubble_food_perf.py",
+      "sha256": "c4190896f864b675c6696fd984e6bd50214617739a05875b09c2244ab12dd39c"
     },
     {
       "path": "tests/test_bubble_layout.py",
@@ -546,7 +556,7 @@
     {
       "path": "tests/test_festival_greetings.py",
       "source_path": "tests/test_festival_greetings.py",
-      "sha256": "5b1d4a446ae42b3f4db7d0056dba65018c7228eb354fd69fd77d26831417fd3e"
+      "sha256": "40dbadee81de92bf55a7a72f79a5ca48368f860a8684080cc0b415e9b5fd5086"
     },
     {
       "path": "asset_tests/test_first_run_tip.py",
@@ -606,12 +616,12 @@
     {
       "path": "asset_tests/test_high_dpi_ui_scaling.py",
       "source_path": "tests/test_high_dpi_ui_scaling.py",
-      "sha256": "ab09a14ebe192be90383e4bf0a0d5a86b888940d7151424781ef8e40f4cc0eda"
+      "sha256": "5bfacfa02583e0a87b0ceb5123b39bea66fae29ccfe4e74d5a23595614cbf666"
     },
     {
       "path": "asset_tests/test_holiday_previews_and_standby_modes.py",
       "source_path": "tests/test_holiday_previews_and_standby_modes.py",
-      "sha256": "b86d2916a85be2d4ffa42f591b6d7b26ee28abffaad2675004846087179dd432"
+      "sha256": "9542eaba79516c6e21adaecbcdd8be1bcbc45124c7f8c109ef32df40e4383e50"
     },
     {
       "path": "tests/test_i18n_foods_status.py",
@@ -626,12 +636,12 @@
     {
       "path": "asset_tests/test_layered_pet_integration.py",
       "source_path": "tests/test_layered_pet_integration.py",
-      "sha256": "6211f368a406d7b28b14d7de200b93d39334ca9cda7c5af1aaf03647d61c37aa"
+      "sha256": "3efc84890d7830a9a1f8ca18cf97fb691cb09b2da008d0091dd160aea718812b"
     },
     {
       "path": "tests/test_layered_surface.py",
       "source_path": "tests/test_layered_surface.py",
-      "sha256": "c9b975df0934405fe9e63c9f1c9ab764da5e12a576979f679b13ba5f445f7636"
+      "sha256": "a8313c63a581b0cc11ba4f5673d56369fa1060d51553f218f358b64c30740e98"
     },
     {
       "path": "asset_tests/test_long_notification_bubble.py",
@@ -641,7 +651,7 @@
     {
       "path": "asset_tests/test_notification_queue.py",
       "source_path": "tests/test_notification_queue.py",
-      "sha256": "fda0736a3fa71e85a4be61f04229377aaf04ef2047d1d6d52cc7e1ad420136bb"
+      "sha256": "ef7aabb5c0c5f12df673df3d57796767403b225b43535b19205bd54e23e4dcea"
     },
     {
       "path": "tests/test_persistence_service.py",
@@ -656,7 +666,7 @@
     {
       "path": "asset_tests/test_pink_context_menu.py",
       "source_path": "tests/test_pink_context_menu.py",
-      "sha256": "3da33563bca1b24df424da0ed49f8365d828c85ad433b04b8f97f63ab8e22089"
+      "sha256": "c11d5297e17024658236f469e900f6ae4caf29b282c657502d196471b9837719"
     },
     {
       "path": "asset_tests/test_policy_blacklist_guard.py",
@@ -721,7 +731,7 @@
     {
       "path": "tests/test_settings_panel.py",
       "source_path": "tests/test_settings_panel.py",
-      "sha256": "816eb6bd57535fdc371e6c8742a320936d76c3f4c5e6e69d9462113b9444ae33"
+      "sha256": "f0f2f8b338c47829abb232ded42e4bae5e191a1f1276930bcb1abe3763157ba1"
     },
     {
       "path": "asset_tests/test_settings_wiring.py",
@@ -791,7 +801,7 @@
     {
       "path": "asset_tests/test_status_card_and_quotes.py",
       "source_path": "tests/test_status_card_and_quotes.py",
-      "sha256": "a0d8c6cf4819964544c088bca564864979204eb007c3325e81250425a4a6c4a4"
+      "sha256": "6fe49e68c69e7e1d85ce914ef59c84576f47e96cd968d825aaff8e5ad092bf66"
     },
     {
       "path": "tests/test_tray_and_occlusion_defense.py",
@@ -821,7 +831,7 @@
     {
       "path": "asset_tests/test_wave6_regressions.py",
       "source_path": "tests/test_wave6_regressions.py",
-      "sha256": "87818a3d3741237b22e7952e38485c6a48024fa5a5e3cb839998516a3bbb02e9"
+      "sha256": "e714a98754e3a4fddb18864e05c3d32ac0e4046bb95514c1b04b03d4cc9d6bd5"
     },
     {
       "path": "tests/test_win32_adapter.py",
@@ -851,7 +861,7 @@
     {
       "path": "tools/export_public_repo.py",
       "source_path": "tools/export_public_repo.py",
-      "sha256": "2eea870d9287f18f5154514bb2ba2d13fb0ad5e7f6c5a132f765a20ca80885a5"
+      "sha256": "e3713a8fd6194ad8b326b396e4c3b43c35aea6a072a4879e056311442449c4da"
     },
     {
       "path": "tools/extract_rongdoong.py",
@@ -933,9 +943,19 @@
       "required_assets": "PandaPet runtime + work/characters/ & work/foods/"
     },
     {
+      "source_path": "tests/test_async_sprite_preparation.py",
+      "exported_path": "asset_tests/test_async_sprite_preparation.py",
+      "required_assets": "PandaPet async sprite runtime + work/characters/ & standby"
+    },
+    {
       "source_path": "tests/test_birthday_dialog.py",
       "exported_path": "asset_tests/test_birthday_dialog.py",
       "required_assets": "work/characters/bomi/situational_all1/bomi_walk_wink.png edge fringe check"
+    },
+    {
+      "source_path": "tests/test_bubble_food_perf.py",
+      "exported_path": "asset_tests/test_bubble_food_perf.py",
+      "required_assets": "work/bubbles/ frame PNGs & work/foods/ icons for FoodCafePanel"
     },
     {
       "source_path": "tests/test_bubble_rendering.py",

@@ -228,6 +228,48 @@ def test_bomi_and_hayoung_wcag_aa_contrast_and_escape_binding():
     print("[PASS] Bomi & Hayoung WCAG AA contrast >= 4.5:1 and Escape binding verified!")
 
 
+def test_status_card_100_refreshes_do_not_leak_tcl_commands():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        closed = []
+        card = PandaStatusCard(
+            parent=root,
+            char_key="chorong",
+            char_name="初瓏 (Chorong)",
+            badge_desc="🐱 貓咪控 ｜ 🧹 打掃狂人",
+            passion_points=150,
+            companion_start_time=1000.0,
+            feed_count=3,
+            lang="zh_TW",
+            on_close=lambda: closed.append(True),
+        )
+        root.update_idletasks()
+        before = len(root.tk.splitlist(root.tk.call("info", "commands")))
+
+        for i in range(100):
+            card.refresh(
+                char_key="chorong",
+                char_name="初瓏 (Chorong)",
+                badge_desc="🐱 貓咪控 ｜ 🧹 打掃狂人",
+                passion_points=150 + i,
+                companion_start_time=1000.0,
+                total_companion_seconds=3600 + i * 60,
+                feed_count=3 + (i % 5),
+                satiety=80.0 - (i % 20),
+                lang="zh_TW",
+            )
+        root.update_idletasks()
+        after = len(root.tk.splitlist(root.tk.call("info", "commands")))
+        assert after == before, f"Tcl commands grew after 100 status card refreshes: {before} -> {after}"
+        assert card.canvas.tag_bind("close_btn", "<Button-1>"), "Missing close_btn tag binding"
+        card.close()
+        assert closed == [True]
+    finally:
+        root.destroy()
+    print("[PASS] Status card 100 refreshes keep Tcl commands constant and preserve close_btn binding!")
+
+
 if __name__ == "__main__":
     test_warm_quotes_loaded()
     test_quote_retrieval()
@@ -236,5 +278,6 @@ if __name__ == "__main__":
     test_status_card_badges_all_members_and_languages()
     test_status_card_without_traits_draws_no_empty_pill()
     test_bomi_and_hayoung_wcag_aa_contrast_and_escape_binding()
+    test_status_card_100_refreshes_do_not_leak_tcl_commands()
     print("\nALL VERIFICATIONS PASSED SUCCESSFULLY!")
 

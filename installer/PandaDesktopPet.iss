@@ -4,7 +4,7 @@
 
 #define MyAppName "Apink 熊貓桌面寵物 (PandaDesktopPet)"
 #define MyAppShortName "PandaDesktopPet"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "PandaDesktopPet Project"
 #define MyAppExeName "PandaDesktopPet.exe"
 

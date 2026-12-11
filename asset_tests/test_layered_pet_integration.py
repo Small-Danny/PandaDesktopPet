@@ -480,6 +480,46 @@ class LayeredPetIntegrationTests(unittest.TestCase):
         finally:
             pet.close()
 
+    def test_ulw_skips_present_when_hidden_dedups_same_frame_and_renders_on_restore(self) -> None:
+        pet = PandaPet(data_dir=self.data_dir, use_layered=True)
+        try:
+            surf = pet.layered_surface
+            self.assertIsNotNone(surf)
+            orig_present = surf._backend.present
+            calls = [0]
+
+            def counting_present(*args, **kwargs):
+                calls[0] += 1
+                return orig_present(*args, **kwargs)
+
+            with patch.object(surf._backend, "present", side_effect=counting_present):
+                # 1. Duplicate calls on the same frame & box are deduplicated
+                pet._present_layered_pet(force=True)
+                self.assertEqual(calls[0], 1)
+                pet._refresh_visual_appearance()
+                for _ in range(5):
+                    pet._present_layered_pet()
+                self.assertEqual(calls[0], 1)
+
+                # 2. Hidden (withdrawn) skips ULW DIB submissions while keeping animation/coord ticking
+                pet.hide_to_tray()
+                self.assertFalse(surf.visible)
+                self.assertEqual(pet.window.state(), "withdrawn")
+                calls[0] = 0
+                start_idx = pet.frame_idx
+                with patch.object(pet.window, "after", return_value="x"):
+                    for _ in range(5):
+                        pet.animate()
+                self.assertEqual(pet.frame_idx, start_idx + 5)
+                self.assertEqual(calls[0], 0)
+
+                # 3. Restore immediately forces first-frame ULW submission
+                pet.show_from_tray()
+                self.assertTrue(surf.visible)
+                self.assertGreaterEqual(calls[0], 1)
+        finally:
+            pet.close()
+
 
 if __name__ == "__main__":
     unittest.main()

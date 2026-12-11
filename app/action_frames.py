@@ -99,6 +99,10 @@ def load_exact_action(library: SpriteLibrary, member: str | None, action: str,
     if registry is not None:
         shared = action.startswith(XMAS_POSE_PREFIX)
         spec = registry.resolve(None if shared else member, action)
+        # Expanded actions already use the same signed pixels as standby. Store
+        # them once, in PREPARED_ACTIONS under the normalized geometry key.
+        if _playable(spec, action) and tuple(spec.canvas) != PET_CANVAS and not shared:
+            return _load_exact_action(library, member, action, scale_member, yield_fn)
         ref = registry.resolve(scale_member or member, "idle")
         if _playable(spec, action) and ref is not None:
             signature = _source_signature(registry, spec)
@@ -232,6 +236,25 @@ def xmas_poses(library: SpriteLibrary, member: str) -> tuple[str, ...]:
     prefix = f"shared.{XMAS_POSE_PREFIX}{member}_"
     names = [key[len("shared."):] for key in registry.data["assets"] if key.startswith(prefix)]
     return tuple(name for name in names if _playable(registry.resolve(None, name), name))
+
+
+def prepare_desktop_action(library, member, action, facing, scale, yield_fn=None):
+    """Produce display frames and their anchor without importing a Tk master."""
+    from app.group_celebration import scale_sprite_frame
+    from app.standby import walk_feet_point
+
+    loaded = load_exact_action(library, member, action, yield_fn=yield_fn)
+    if loaded is None:
+        return None
+    frames, (dx, dy) = loaded.frames, loaded.offset
+    wx, wy = walk_feet_point(library.display_px)
+    if facing < 0:
+        dx = 2 * wx - frames[0].width - dx
+        frames = tuple(im.transpose(Image.Transpose.FLIP_LEFT_RIGHT) for im in frames)
+    if scale < 0.999:
+        frames = tuple(scale_sprite_frame(im, scale, library) for im in frames)
+        dx, dy = round(wx + (dx - wx) * scale), round(wy + (dy - wy) * scale)
+    return frames, loaded.frame_ms, (dx, dy)
 
 
 def available_actions(library: SpriteLibrary, member: str, candidates) -> tuple[str, ...]:

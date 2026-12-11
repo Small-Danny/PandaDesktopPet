@@ -57,6 +57,8 @@ class DesktopWarmupManager(StandbyWarmupManager):
             warm_context_menu_assets(root=plan["resource_root"], yield_fn=yield_frame)
             for member in members:
                 yield_frame()
+                if member != active and warm_budget_exhausted():
+                    return
                 _prepare_member_pil(library, member, yield_fn=yield_frame)
                 self.completed_items += 1
                 actions = list(SIGNATURE_POOL.get(member, ())) if member == active else []
@@ -64,6 +66,8 @@ class DesktopWarmupManager(StandbyWarmupManager):
                     actions.insert(0, festival.action)
                 for action in dict.fromkeys(actions):
                     yield_frame()
+                    if warm_budget_exhausted():
+                        return
                     if load_exact_action(library, member, action, yield_fn=yield_frame) is not None:
                         self.completed_items += 1
             # Lowest priority: celebration looks for every member at this pet size.

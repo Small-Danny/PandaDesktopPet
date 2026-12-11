@@ -115,6 +115,43 @@ class LayeredSpriteSurfaceUnitTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             surf.present(im1)
 
+    def test_present_deduplicates_identical_frame_and_invalidates_on_change_or_hide(self) -> None:
+        backend = _HeadlessLayeredBackend()
+        surf = LayeredSpriteSurface(12345, x=100, y=200, opacity=1.0, backend=backend)
+        im1 = Image.new("RGBA", (64, 64), (255, 100, 150, 200))
+        im2 = Image.new("RGBA", (64, 64), (100, 200, 255, 200))
+
+        surf.present(im1, x=100, y=200, opacity=1.0)
+        self.assertEqual(backend.present_count, 1)
+
+        # Identical (image, x, y, size, opacity) is deduplicated
+        surf.present(im1, x=100, y=200, opacity=1.0)
+        self.assertEqual(backend.present_count, 1)
+
+        # force=True bypasses deduplication
+        surf.present(im1, x=100, y=200, opacity=1.0, force=True)
+        self.assertEqual(backend.present_count, 2)
+
+        # Position / move / opacity synchronization
+        surf.move(-240, 320)
+        surf.present(im1, x=-240, y=320, opacity=1.0)
+        self.assertEqual(backend.present_count, 2)
+        surf.set_opacity(0.5)
+        surf.present(im1, x=-240, y=320, opacity=0.5)
+        self.assertEqual(backend.present_count, 2)
+
+        # Different position or opacity or image triggers present
+        surf.present(im1, x=-200, y=320, opacity=0.5)
+        self.assertEqual(backend.present_count, 3)
+        surf.present(im2, x=-200, y=320, opacity=0.5)
+        self.assertEqual(backend.present_count, 4)
+
+        # Hiding invalidates dedup so restore always submits fresh frame
+        surf.set_visibility(False)
+        surf.present(im2, x=-200, y=320, opacity=0.5)
+        self.assertEqual(backend.present_count, 5)
+        surf.close()
+
     def test_win32_ctypes_signatures_use_64bit_void_pointers(self) -> None:
         if sys.platform != "win32":
             self.skipTest("Win32 only")

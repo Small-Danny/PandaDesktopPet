@@ -9,7 +9,9 @@ Once approved runtime assets are restored into `work/` (see `../ASSETS_REQUIRED.
 - asset_tests/test_action_placement.py: work/characters/ approved sprite registry frames
 - asset_tests/test_action_window_alignment.py: PandaPet runtime + work/characters/ frames
 - asset_tests/test_all_members_food_animation_matrix.py: PandaPet runtime + work/characters/ & work/foods/
+- asset_tests/test_async_sprite_preparation.py: PandaPet async sprite runtime + work/characters/ & standby
 - asset_tests/test_birthday_dialog.py: work/characters/bomi/situational_all1/bomi_walk_wink.png edge fringe check
+- asset_tests/test_bubble_food_perf.py: work/bubbles/ frame PNGs & work/foods/ icons for FoodCafePanel
 - asset_tests/test_bubble_rendering.py: work/characters/bomi/idle_01.png & PandaPet bubble rendering
 - asset_tests/test_c2_integration.py: PandaPet runtime + work/characters/ & work/quotes.json
 - asset_tests/test_c2b_integration.py: PandaPet runtime + work/characters/ & work/quotes.json
