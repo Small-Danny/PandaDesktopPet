@@ -10,6 +10,7 @@ Once approved runtime assets are restored into `work/` (see `../ASSETS_REQUIRED.
 - asset_tests/test_action_window_alignment.py: PandaPet runtime + work/characters/ frames
 - asset_tests/test_all_members_food_animation_matrix.py: PandaPet runtime + work/characters/ & work/foods/
 - asset_tests/test_async_sprite_preparation.py: PandaPet async sprite runtime + work/characters/ & standby
+- asset_tests/test_batch_b_new_assets.py: work/asset_registry.json & approved sprites
 - asset_tests/test_birthday_dialog.py: work/characters/bomi/situational_all1/bomi_walk_wink.png edge fringe check
 - asset_tests/test_bubble_food_perf.py: work/bubbles/ frame PNGs & work/foods/ icons for FoodCafePanel
 - asset_tests/test_bubble_rendering.py: work/characters/bomi/idle_01.png & PandaPet bubble rendering
@@ -18,9 +19,11 @@ Once approved runtime assets are restored into `work/` (see `../ASSETS_REQUIRED.
 - asset_tests/test_c4_integration.py: PandaPet runtime + work/characters/ & work/quotes.json
 - asset_tests/test_c5_integration.py: PandaPet runtime + work/standby_backgrounds & work/characters/
 - asset_tests/test_celebration_roster.py: RES_ROOT + SpriteLibrary approved celebration frames
+- asset_tests/test_collection_panel.py: PandaPet runtime + work/ui_icons & approved sprites
 - asset_tests/test_cursor_manager.py: work/ui_icons/*.cur/.png & PandaPet cursor integration
 - asset_tests/test_daily_actions.py: PandaPet runtime + work/asset_registry.json & sprites
 - asset_tests/test_debug_platform_integration.py: PandaPet runtime + work/characters/ frames
+- asset_tests/test_developer_build_flag.py: imports test_pink_context_menu (work/ui_icons & PandaPet menu runtime)
 - asset_tests/test_disappearing_panda_fix.py: PandaPet runtime + work/characters/ frames
 - asset_tests/test_disliked_feed_animation.py: PandaPet runtime + work/characters/ & work/foods/
 - asset_tests/test_dome_scenes.py: PandaPet/Standby runtime + work/characters/ & work/standby_backgrounds/ dome assets
@@ -28,11 +31,14 @@ Once approved runtime assets are restored into `work/` (see `../ASSETS_REQUIRED.
 - asset_tests/test_eunji_boxing_mole.py: work/asset_registry.json & approved eunji boxing sprites
 - asset_tests/test_feed_food_log.py: PandaPet runtime + work/foods/ & work/characters/
 - asset_tests/test_feed_full.py: PandaPet runtime + work/foods/ & work/characters/
+- asset_tests/test_festival_startup.py: PandaPet runtime + festival sprites
+- asset_tests/test_festival_worker.py: work/asset_registry.json & festival sprites
 - asset_tests/test_first_run_tip.py: PandaPet runtime + work/foods/ & work/characters/
 - asset_tests/test_food_expansion.py: work/foods/ PNG files
 - asset_tests/test_food_panel.py: work/foods/ icon PNGs for FoodCafePanel
 - asset_tests/test_food_panel_dpi.py: PandaPet runtime + work/foods/ icons
 - asset_tests/test_food_prop_mapping.py: PandaPet runtime + work/foods/ icons
+- asset_tests/test_fortune_reading.py: work/ tarot reading data & sprites
 - asset_tests/test_fortune_room.py: PandaPet/Standby runtime + work/characters/, work/scenes/fortune_room/, & wallpaper
 - asset_tests/test_fortune_theater_cache_key.py: work/scenes/fortune_room/ theater frames
 - asset_tests/test_high_dpi_ui_scaling.py: work/characters/ sprites for MemberProfileCard DPI scaling checks
@@ -40,13 +46,17 @@ Once approved runtime assets are restored into `work/` (see `../ASSETS_REQUIRED.
 - asset_tests/test_i18n_language_switch.py: PandaPet runtime + work/characters/ & work/quotes.json
 - asset_tests/test_layered_pet_integration.py: PandaPet ULW runtime + work/characters/ sprites
 - asset_tests/test_long_notification_bubble.py: work/bubbles/ frame PNGs
+- asset_tests/test_member_switch_isolation.py: PandaPet async sprite runtime + work/characters/
 - asset_tests/test_notification_queue.py: PandaPet runtime + work/characters/ frames
+- asset_tests/test_pet_animations.py: work/asset_registry.json & approved animations
 - asset_tests/test_pet_lifecycle.py: PandaPet runtime + work/characters/ frames
 - asset_tests/test_pink_context_menu.py: work/ui_icons/ & work/standby_backgrounds.json for PinkContextMenu
 - asset_tests/test_policy_blacklist_guard.py: work/asset_review_policy.json & approved character PNGs
+- asset_tests/test_pose_animations.py: work/asset_registry.json & approved animations
 - asset_tests/test_profile_card.py: work/characters/ sprites for MemberProfileCard
 - asset_tests/test_profile_card_bubble.py: PandaPet runtime + work/characters/ sprites
 - asset_tests/test_profile_greeting.py: PandaPet runtime + work/characters/ sprites
+- asset_tests/test_progression.py: work/quotes.json & work/asset_registry.json
 - asset_tests/test_quotes_and_i18n_v13.py: work/quotes.json companion lines ledger
 - asset_tests/test_resource_store.py: work/ runtime assets for PakResourceStore & UI integration tests
 - asset_tests/test_satiety_persistence.py: PandaPet runtime + work/foods/ & work/characters/

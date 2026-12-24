@@ -82,12 +82,25 @@ def runtime_files(root: Path = ROOT) -> list[str]:
     """Deterministic, validated resources shared by source export and EXE build.
 
     New character PNGs are excluded until registered and hash-approved. Mandatory
-    approved resources fail the build if missing or changed; no stale art is silently
-    substituted. Legacy fallback permits only its original 4x4 named frame set.
+    approved resources fail the build if missing or changed. Superseded stage2
+    frames remain in the workshop. Legacy fallback keeps its original frame set.
     """
     root = Path(root)
     out: set[str] = set()
-    for record in character_records(root).values():
+    registry = json.loads(checked_file(root, "work/asset_registry.json").read_text(encoding="utf-8-sig"))
+    # This batch has several revisions per action. Keep even inactive references
+    # and legacy manifest frames. Other folders can have direct, dynamic users.
+    assets = registry.get("assets")
+    referenced = {frame for item in (assets or {}).values() for frame in item.get("frames", [])}
+    for member in MEMBERS:
+        relative = f"work/characters/{member}/manifest.json"
+        if (root / relative).is_file():
+            path = checked_file(root, relative)
+            manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+            for names in manifest.get("frames", {}).values():
+                referenced.update(f"work/characters/{member}/" + name.replace("\\", "/") for name in names)
+            out.add(relative)
+    for record in registry["files"].values():
         if record.get("review_status") != "approved" or record.get("runtime_ok") is not True:
             continue
         rel = record["path"]
@@ -95,15 +108,13 @@ def runtime_files(root: Path = ROOT) -> list[str]:
                 or ".." in Path(rel).parts or Path(rel).suffix.lower() != ".png"):
             raise ValueError("invalid approved character path")
         relative = "work/characters/" + rel
+        if (assets and rel.partition("/")[0] in MEMBERS
+                and rel.partition("/")[2].startswith("stage2_20261108/") and relative not in referenced):
+            continue
         path = checked_file(root, relative)
         if hashlib.sha256(path.read_bytes()).hexdigest() != record.get("sha256"):
             raise ValueError(f"approved character bytes changed: {relative}")
         out.add(relative)
-    for member in MEMBERS:
-        relative = f"work/characters/{member}/manifest.json"
-        if (root / relative).is_file():
-            checked_file(root, relative)
-            out.add(relative)
     for name, suffixes in ASSET_SUFFIXES.items():
         for path in sorted((root / name).rglob("*")):
             relative = path.relative_to(root).as_posix()

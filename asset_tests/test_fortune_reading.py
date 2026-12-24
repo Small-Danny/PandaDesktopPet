@@ -2,13 +2,14 @@ import datetime as dt
 import random
 import tkinter as tk
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from app.fortune_cards import (
     CARD_GUARDIANS, CHORONG_EGG_CARD, GUARDIAN_LINES_FINAL, GUARDIAN_TAGS_FINAL, TAROT_CARDS,
 )
-from app.bubble import KawaiiSpeechBubble
+from app.bubble import KawaiiSpeechBubble, _daily_fields
 from app.bubble_themes import THEMES
 from app.foods import get_food_name
 from app.fortune_reading import (
@@ -142,6 +143,100 @@ class DailyFortuneBubbleLayoutTest(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.addCleanup(self.root.tk.call, "tk", "scaling", 96 / 72)
+
+    def test_daily_format_requires_both_chips_and_structured_content(self):
+        for lang in ("zh_TW", "ko", "en"):
+            for card in (*TAROT_CARDS, CHORONG_EGG_CARD):
+                content = daily_bubble_content(Reading(card.key, "bomi", None, 0), lang)
+                _, chips = bubble_title(content["header"], content["sub_badge"], "eunji", lang)
+                msg, footer = content["message"], content["badge_text"]
+                self.assertEqual(len(_daily_fields(chips, msg, footer)[1]), 2)
+                self.assertIsNone(_daily_fields("Teams", msg, footer))
+                self.assertIsNone(_daily_fields(chips, "One line", footer))
+                self.assertIsNone(_daily_fields(chips, msg, "First: one\nSecond: two"))
+
+    def test_daily_geometry_with_avatars_and_member_frames(self):
+        desktop = Mock()
+        for dpi in (96, 192):
+            self.root.tk.call("tk", "scaling", dpi / 72)
+            desktop.work_area_for_point.return_value = WorkArea(0, 0, 1920 * dpi // 96, 1040 * dpi // 96)
+            for lang in ("zh_TW", "ko", "en"):
+                deck = sorted(TAROT_CARDS, key=lambda card: len(card.message[lang]))
+                food = max(FOODS, key=lambda key: len(get_food_name(FOODS[key], lang)))
+                for card, size in ((deck[0], "small"), (deck[-1], "large")):
+                    content = daily_bubble_content(Reading(card.key, "hayoung", food, 0), lang)
+                    for theme in ("chorong_pink", "bomi_coral", "eunji_comic", "namjoo_purple", "hayoung_yellow"):
+                        member = theme.split("_")[0]
+                        header, chips = bubble_title(content["header"], content["sub_badge"], member, lang)
+                        with self.subTest(dpi=dpi, lang=lang, size=size, theme=theme):
+                            bubble = KawaiiSpeechBubble(
+                                self.root, 800, 700, 192, header, content["message"], chips, content["badge_text"],
+                                icon_path=Path("work/characters", member, "idle_01.png").resolve(),
+                                duration_ms=60000, desktop=desktop, theme=THEMES[theme], text_size=size,
+                            )
+                            try:
+                                self.root.update()
+                                self._check_daily_geometry(bubble, content)
+                            finally:
+                                bubble.dismiss()
+
+    def test_compact_high_dpi_reading_scrolls_only_the_message(self):
+        self.root.tk.call("tk", "scaling", 192 / 72)
+        desktop = Mock()
+        desktop.work_area_for_point.return_value = WorkArea(0, 0, 1920, 1040)
+        card = max(TAROT_CARDS, key=lambda card: len(card.message["ko"]))
+        food = max(FOODS, key=lambda key: len(get_food_name(FOODS[key], "ko")))
+        content = daily_bubble_content(Reading(card.key, "hayoung", food, 0), "ko")
+        header, chips = bubble_title(content["header"], content["sub_badge"], "eunji", "ko")
+        bubble = KawaiiSpeechBubble(
+            self.root, 800, 100, 192, header, content["message"], chips, content["badge_text"],
+            desktop=desktop, theme=THEMES["eunji_comic"], text_size="large",
+        )
+        self.addCleanup(bubble.dismiss)
+        self.root.update()
+        self.assertTrue(bubble.scrollable)
+        self.assertEqual(bubble.height, bubble.content_height)
+        self.assertLessEqual(bubble.card_origin[1] + bubble.card_image.height, bubble.height)
+        mc = bubble.message_canvas
+        mc.yview_moveto(1)
+        self.assertLessEqual(mc.bbox("all")[3], mc.canvasy(mc.winfo_height()))
+
+    def _check_daily_geometry(self, bubble, content):
+        self.assertIsNotNone(bubble.icon_thumb)
+        self.assertFalse(bubble.scrollable)
+        self.assertEqual(bubble.height, bubble.content_height)
+        self.assertLess(bubble.f_lead["size"], bubble.f_message["size"])
+        self.assertLess(bubble.f_message["size"], 0)
+        self.assertEqual(bubble.f_lead["weight"], "bold")
+        c, mc = bubble.canvas, bubble.message_canvas
+        self.assertEqual(len(c.find_withtag("daily_separator")), 2)
+        ox, oy = bubble.card_origin
+        w, h = bubble.card_image.size
+        geo = bubble.frame.geometry(w, 0)
+        left, top, right, bottom = geo.safe
+        safe = (ox + left, oy + top, ox + right, oy + bottom + h - geo.height)
+        for canvas, bounds in ((c, safe), (mc, (0, 0, mc.winfo_width(), mc.winfo_height()))):
+            boxes = []
+            items = canvas.find_all()
+            for item in (items[1:] if canvas is c else items):  # exclude the frame bitmap
+                if canvas.type(item) not in ("text", "window", "image"):
+                    continue
+                x0, y0, x1, y1 = canvas.bbox(item)
+                self.assertTrue(bounds[0] - 1 <= x0 < x1 <= bounds[2] + 1 and bounds[1] <= y0 < y1 <= bounds[3],
+                                (bounds, (x0, y0, x1, y1)))
+                for a, b, d, e in boxes:
+                    self.assertTrue(x0 >= d - 1 or x1 <= a + 1 or y0 >= e or y1 <= b)
+                boxes.append((x0, y0, x1, y1))
+        fields = [row.split("：" if "：" in row else ":", 1) for row in content["badge_text"].splitlines()]
+        for canvas, font, expected in (
+            (mc, bubble.f_lead, content["message"].split("\n")[0]),
+            (mc, bubble.f_message, content["message"].split("\n")[1]),
+            (c, bubble.f_label, "".join(label for label, _ in fields)),
+            (c, bubble.f_value, "".join(value.strip() for _, value in fields)),
+        ):
+            shown = "".join(canvas.itemcget(i, "text") for i in canvas.find_all()
+                            if canvas.type(i) == "text" and canvas.itemcget(i, "font") == str(font))
+            self.assertEqual(shown, expected)
 
     def test_longest_readings_fit_without_scrolling(self):
         desktop = Mock()

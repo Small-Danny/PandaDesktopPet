@@ -160,13 +160,19 @@ def build_catalog(root: Path, policy: dict) -> dict:
         paths, fps = group.get("frames"), group.get("fps")
         tags = group.get("tags", [])
         secret = member == "shared" and action == "secret_clover_visitor"
+        shared_xmas = member == "shared" and isinstance(action, str) and action.startswith("xmas_special_v6/")
+        shared_anim = secret or shared_xmas
         canvas = group.get("canvas", [256, 256])
         if (not isinstance(canvas, list) or any(type(v) is not int for v in canvas)
                 or tuple(canvas) not in CANVAS_ANCHORS):
             raise ValueError(f"noncanonical animation canvas: {key}")
         anchor = list(CANVAS_ANCHORS[tuple(canvas)])
-        if (member not in MEMBERS and not secret or not isinstance(action, str) or not action
-                or key != f"{member}.{action}" or key in animations
+        # A still may become an animation under its own name; member art must say so explicitly.
+        replaces_still = group.get("replaces_still") is True and isinstance(paths, list) and len(paths) > 1
+        allow_override = ((shared_xmas or replaces_still) and key in animations
+                          and "static" in animations[key].get("tags", ()))
+        if (member not in MEMBERS and not shared_anim or not isinstance(action, str) or not action
+                or key != f"{member}.{action}" or (key in animations and not allow_override)
                 or not isinstance(paths, list) or not paths
                 or type(fps) not in (int, float) or not math.isfinite(fps) or fps <= 0
                 or not isinstance(tags, list) or any(not isinstance(t, str) for t in tags)
@@ -199,8 +205,8 @@ def build_catalog(root: Path, policy: dict) -> dict:
                for p in paths if assets[p.removesuffix(".png")]["runtime_ok"]):
             raise ValueError(f"animation geometry differs from its reviewed files: {key}")
         animations[key] = {
-            "member": None if secret else member, "action": action, "frames": [f"work/characters/{p}" for p in paths],
-            "fps": fps, "loop": group.get("loop", True), "fallback": None if secret else f"{member}.idle",
+            "member": None if shared_anim else member, "action": action, "frames": [f"work/characters/{p}" for p in paths],
+            "fps": fps, "loop": group.get("loop", True), "fallback": None if shared_anim else f"{member}.idle",
             "interruptible": group.get("interruptible", True),
             "canvas": canvas, "anchor": anchor, "tags": tags,
         }

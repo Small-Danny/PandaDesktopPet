@@ -24,7 +24,7 @@ TEXT = {
         "sec_time": "虛擬時鐘（只影響本程式的行事曆）",
         "plus_hour": "+1 小時", "plus_day": "+1 天", "minus_day": "-1 天", "real": "回到真實時間",
         "jump": "節日快速跳轉", "j_419": "4/19 週年", "j_xmas": "12/25 聖誕", "j_nye": "12/31 23:59 跨年",
-        "sec_hud": "即時診斷 HUD", "hud_pause": "暫停更新", "copy": "複製 JSON",
+        "sec_hud": "即時診斷 HUD", "sec_memory": "記憶體與快取明細", "hud_pause": "暫停更新", "copy": "複製 JSON",
         "restore": "關閉時自動恢復真實時間與狀態",
         "ready": "就緒", "ok": "完成", "copied": "已複製 JSON 到剪貼簿",
         "base_group": "基本", "special_group": "特殊／節慶",
@@ -38,7 +38,7 @@ TEXT = {
         "sec_time": "가상 시계 (이 앱의 캘린더에만 적용)",
         "plus_hour": "+1시간", "plus_day": "+1일", "minus_day": "-1일", "real": "실제 시간으로",
         "jump": "기념일 바로 가기", "j_419": "4/19 데뷔 기념일", "j_xmas": "12/25 크리스마스", "j_nye": "12/31 23:59 카운트다운",
-        "sec_hud": "실시간 진단 HUD", "hud_pause": "갱신 일시정지", "copy": "JSON 복사",
+        "sec_hud": "실시간 진단 HUD", "sec_memory": "메모리 및 캐시 상세", "hud_pause": "갱신 일시정지", "copy": "JSON 복사",
         "restore": "닫을 때 실제 시간과 상태로 자동 복원",
         "ready": "준비됨", "ok": "완료", "copied": "JSON을 클립보드에 복사했어요",
         "base_group": "기본", "special_group": "특수/명절",
@@ -52,7 +52,7 @@ TEXT = {
         "sec_time": "Virtual clock (this app's calendar only)",
         "plus_hour": "+1 hour", "plus_day": "+1 day", "minus_day": "-1 day", "real": "Real time",
         "jump": "Holiday jump", "j_419": "4/19 Anniversary", "j_xmas": "12/25 Christmas", "j_nye": "12/31 23:59 Countdown",
-        "sec_hud": "Live diagnostics HUD", "hud_pause": "Pause updates", "copy": "Copy JSON",
+        "sec_hud": "Live diagnostics HUD", "sec_memory": "Memory & cache breakdown", "hud_pause": "Pause updates", "copy": "Copy JSON",
         "restore": "Restore real time and state on close",
         "ready": "Ready", "ok": "OK", "copied": "JSON copied to clipboard",
         "base_group": "base", "special_group": "special/festival",
@@ -114,10 +114,52 @@ def format_snapshot(state: dict) -> dict:
     return out
 
 
+def _fmt_mb(memory: dict, key: str) -> str:
+    value = memory.get(key)
+    if value is None:
+        return "-"
+    if isinstance(value, (int, float)):
+        return f"{value:.1f} MB"
+    return str(value)
+
+
+def format_memory_summary(memory: dict | None) -> str:
+    """Compact multi-line summary of ``memory_snapshot()`` that fits 96/192 DPI without overflow."""
+    if not isinstance(memory, dict) or not memory:
+        return "-"
+    actions = memory.get("actions") if isinstance(memory.get("actions"), dict) else {}
+    act_mb = actions.get("mb")
+    act_budget = actions.get("budget_mb")
+    act_entries = actions.get("entries")
+    if isinstance(act_mb, (int, float)) and isinstance(act_budget, (int, float)):
+        act_str = f"{act_mb:.1f}/{act_budget:.1f} MB"
+    elif isinstance(act_mb, (int, float)):
+        act_str = f"{act_mb:.1f} MB"
+    else:
+        act_str = "-"
+    if isinstance(act_entries, int):
+        act_str = f"{act_str} ({act_entries})"
+    ulw_str = _fmt_mb(memory, "ulw_composed_mb")
+    ulw_entries = memory.get("ulw_composed_entries")
+    if isinstance(ulw_entries, int):
+        ulw_str = f"{ulw_str} ({ulw_entries})"
+    display_px = memory.get("display_px")
+    px_str = "-" if display_px is None else str(display_px)
+    return "\n".join((
+        f"Private: {_fmt_mb(memory, 'process_private_mb')} | display_px: {px_str} | group_live: {_fmt_mb(memory, 'group_live_mb')}",
+        f"action: {act_str} | ULW: {ulw_str} | prepared: {_fmt_mb(memory, 'prepared_mb')}",
+        f"asset_images: {_fmt_mb(memory, 'asset_images_mb')} | sprite_polish: {_fmt_mb(memory, 'sprite_polish_mb')} | sprites: {_fmt_mb(memory, 'sprites_mb')}",
+        f"bubble: {_fmt_mb(memory, 'bubble_mb')} | fortune_room: {_fmt_mb(memory, 'fortune_room_mb')} | group_celebration: {_fmt_mb(memory, 'group_celebration_mb')}",
+        f"standby: {_fmt_mb(memory, 'standby_wallpaper_mb')} | resource_store: {_fmt_mb(memory, 'resource_store_mb')}",
+    ))
+
+
 class DeveloperDebugPanel:
     def __init__(self, parent: tk.Misc, bindings: DebugBindings):
         self.bindings = bindings
-        self.tx = panel_text(bindings.lang)
+        self.lang = bindings.lang if bindings.lang in TEXT else "zh_TW"
+        self.tx = panel_text(self.lang)
+        self._i18n_widgets: list[tuple[tk.Widget, str]] = []
         self._closed = False
         self._timer = None
         self._hud_text = ""
@@ -128,80 +170,119 @@ class DeveloperDebugPanel:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.resizable(True, True)
         tx = self.tx
+
+        def reg(widget: tk.Widget, key: str) -> tk.Widget:
+            self._i18n_widgets.append((widget, key))
+            return widget
+
         frame = ttk.Frame(self.window, padding=12)
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(0, weight=1)
 
         # 1) Member and action.
-        box = ttk.LabelFrame(frame, text=tx["sec_member"], padding=8)
+        box = reg(ttk.LabelFrame(frame, text=tx["sec_member"], padding=8), "sec_member")
         box.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         box.columnconfigure(1, weight=1)
         self.member = tk.StringVar(self.window, bindings.members[0])
-        ttk.Label(box, text=tx["member"]).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        reg(ttk.Label(box, text=tx["member"]), "member").grid(row=0, column=0, sticky="w", padx=(0, 10))
         self.member_box = ttk.Combobox(box, textvariable=self.member, values=bindings.members, state="readonly")
         self.member_box.grid(row=0, column=1, sticky="ew")
-        ttk.Button(box, text=tx["switch"], command=lambda: self._call(self._switch)).grid(row=0, column=2, padx=(6, 0))
+        reg(ttk.Button(box, text=tx["switch"], command=lambda: self._call(self._switch)), "switch").grid(row=0, column=2, padx=(6, 0))
         self.action = tk.StringVar(self.window)
-        ttk.Label(box, text=tx["action"]).grid(row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0))
+        reg(ttk.Label(box, text=tx["action"]), "action").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0))
         self.action_box = ttk.Combobox(box, textvariable=self.action, state="readonly", height=18)
         self.action_box.grid(row=1, column=1, sticky="ew", pady=(6, 0))
-        ttk.Button(box, text=tx["play"], command=lambda: self._call(self._play)).grid(
+        reg(ttk.Button(box, text=tx["play"], command=lambda: self._call(self._play)), "play").grid(
             row=1, column=2, padx=(6, 0), pady=(6, 0))
 
         # 2) Playback and single frames.
-        box = ttk.LabelFrame(frame, text=tx["sec_play"], padding=8)
+        box = reg(ttk.LabelFrame(frame, text=tx["sec_play"], padding=8), "sec_play")
         box.grid(row=1, column=0, sticky="ew", pady=6)
-        for text, callback in (
-            (tx["pause"], lambda: bindings.pause(True)), (tx["resume"], lambda: bindings.pause(False)),
-            (tx["prev"], lambda: bindings.step(-1)), (tx["next"], lambda: bindings.step(1)),
-            (tx["release"], bindings.release),
+        for key, callback in (
+            ("pause", lambda: bindings.pause(True)), ("resume", lambda: bindings.pause(False)),
+            ("prev", lambda: bindings.step(-1)), ("next", lambda: bindings.step(1)),
+            ("release", bindings.release),
         ):
-            ttk.Button(box, text=text, command=lambda cb=callback: self._call(cb)).pack(side="left", padx=2)
+            reg(ttk.Button(box, text=tx[key], command=lambda cb=callback: self._call(cb)), key).pack(side="left", padx=2)
 
         # 3) Virtual clock and holiday jumps.
-        box = ttk.LabelFrame(frame, text=tx["sec_time"], padding=8)
+        box = reg(ttk.LabelFrame(frame, text=tx["sec_time"], padding=8), "sec_time")
         box.grid(row=2, column=0, sticky="ew", pady=6)
         row = ttk.Frame(box)
         row.pack(fill="x")
         for key, hours in (("plus_hour", 1), ("plus_day", 24), ("minus_day", -24)):
-            ttk.Button(row, text=tx[key], command=lambda h=hours: self._call(lambda: bindings.shift_hours(h))).pack(
+            reg(ttk.Button(row, text=tx[key], command=lambda h=hours: self._call(lambda: bindings.shift_hours(h))), key).pack(
                 side="left", padx=2)
-        ttk.Button(row, text=tx["real"], command=lambda: self._call(bindings.reset_time)).pack(side="left", padx=2)
+        reg(ttk.Button(row, text=tx["real"], command=lambda: self._call(bindings.reset_time)), "real").pack(side="left", padx=2)
         if bindings.set_time is not None:
             row = ttk.Frame(box)
             row.pack(fill="x", pady=(6, 0))
-            ttk.Label(row, text=tx["jump"]).pack(side="left", padx=(2, 8))
+            reg(ttk.Label(row, text=tx["jump"]), "jump").pack(side="left", padx=(2, 8))
             for key, *when in HOLIDAY_JUMPS:
-                ttk.Button(row, text=tx[key], command=lambda w=tuple(when): self._call(lambda: self.jump_to(*w))).pack(
+                reg(ttk.Button(row, text=tx[key], command=lambda w=tuple(when): self._call(lambda: self.jump_to(*w))), key).pack(
                     side="left", padx=2)
 
-        # 4) Live HUD.
-        box = ttk.LabelFrame(frame, text=tx["sec_hud"], padding=8)
-        box.grid(row=3, column=0, sticky="nsew", pady=6)
+        # 4) Memory breakdown.
+        mem_box = reg(ttk.LabelFrame(frame, text=tx["sec_memory"], padding=6), "sec_memory")
+        mem_box.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.mem_summary = tk.StringVar(self.window, "-")
+        ttk.Label(
+            mem_box,
+            textvariable=self.mem_summary,
+            font=("Consolas", 9),
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", anchor="w")
+
+        # 5) Live HUD.
+        box = reg(ttk.LabelFrame(frame, text=tx["sec_hud"], padding=8), "sec_hud")
+        box.grid(row=4, column=0, sticky="nsew", pady=6)
         box.columnconfigure(0, weight=1)
         box.rowconfigure(1, weight=1)
         tools = ttk.Frame(box)
         tools.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
         self.hud_paused = tk.BooleanVar(self.window, False)
-        ttk.Checkbutton(tools, text=tx["hud_pause"], variable=self.hud_paused).pack(side="left")
-        ttk.Button(tools, text=tx["copy"], command=lambda: self._call(self.copy_json, tx["copied"])).pack(side="right")
-        self.hud = tk.Text(box, width=66, height=16, state="disabled", wrap="none", font=("Consolas", 9))
+        reg(ttk.Checkbutton(tools, text=tx["hud_pause"], variable=self.hud_paused), "hud_pause").pack(side="left")
+        reg(ttk.Button(tools, text=tx["copy"], command=lambda: self._call(self.copy_json, self.tx["copied"])), "copy").pack(side="right")
+        self.hud = tk.Text(box, width=66, height=12, state="disabled", wrap="none", font=("Consolas", 9))
         self.hud.grid(row=1, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(box, orient="vertical", command=self.hud.yview)
         scroll.grid(row=1, column=1, sticky="ns")
         self.hud.configure(yscrollcommand=scroll.set)
-        frame.rowconfigure(3, weight=1)
+        frame.rowconfigure(4, weight=1)
 
         self.restore_on_close = tk.BooleanVar(self.window, True)
-        ttk.Checkbutton(frame, text=tx["restore"], variable=self.restore_on_close).grid(row=4, column=0, sticky="w")
+        reg(ttk.Checkbutton(frame, text=tx["restore"], variable=self.restore_on_close), "restore").grid(row=5, column=0, sticky="w")
         self.status = tk.StringVar(self.window, tx["ready"])
-        ttk.Label(frame, textvariable=self.status).grid(row=5, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(frame, textvariable=self.status).grid(row=6, column=0, sticky="w", pady=(4, 0))
         self._refresh_actions()
         self._refresh()
         self.window.update_idletasks()
         self.window.minsize(self.window.winfo_reqwidth(), self.window.winfo_reqheight())
 
     # -- helpers -------------------------------------------------------------
+    def set_language(self, lang: str) -> None:
+        """Dynamically refresh debug panel labels and title after language switch."""
+        target = lang if lang in TEXT else "zh_TW"
+        if target == self.lang or self._closed:
+            return
+        old_tx = self.tx
+        self.lang = target
+        self.tx = panel_text(target)
+        try:
+            if not self.window.winfo_exists():
+                return
+            self.window.title(self.tx["title"])
+            for widget, key in self._i18n_widgets:
+                widget.configure(text=self.tx[key])
+            cur_status = self.status.get()
+            for skey in ("ready", "ok", "copied"):
+                if cur_status == old_tx.get(skey):
+                    self.status.set(self.tx[skey])
+                    break
+        except tk.TclError:
+            pass
+
     def _call(self, callback, done: str | None = None):
         try:
             callback()
@@ -243,11 +324,14 @@ class DeveloperDebugPanel:
         year = now.year if isinstance(now, _dt.datetime) else _dt.datetime.now().year
         self.bindings.set_time(_dt.datetime(year, month, day, hour, minute, second))
 
-    def snapshot_text(self) -> str:
+    def _collect_state(self) -> dict:
         state = dict(self.bindings.snapshot())
         if self.bindings.extra_snapshot is not None:
             state.update(self.bindings.extra_snapshot())
-        return json.dumps(format_snapshot(state), ensure_ascii=False, indent=2)
+        return state
+
+    def snapshot_text(self) -> str:
+        return json.dumps(format_snapshot(self._collect_state()), ensure_ascii=False, indent=2)
 
     def copy_json(self):
         self.window.clipboard_clear()
@@ -268,10 +352,11 @@ class DeveloperDebugPanel:
             self.window.after_cancel(self._timer)
             self._timer = None
         try:
-            state = self.bindings.snapshot()
-            self._sync_member(state.get("member"))
             if not self.hud_paused.get():
-                text = self.snapshot_text()
+                state = self._collect_state()
+                self._sync_member(state.get("member"))
+                self.mem_summary.set(format_memory_summary(state.get("memory")))
+                text = json.dumps(format_snapshot(state), ensure_ascii=False, indent=2)
                 if text != self._hud_text:
                     self._hud_text = text
                     top = self.hud.yview()[0]
@@ -280,6 +365,9 @@ class DeveloperDebugPanel:
                     self.hud.insert("end", text)
                     self.hud.configure(state="disabled")
                     self.hud.yview_moveto(top)
+            else:
+                state = self.bindings.snapshot()
+                self._sync_member(state.get("member"))
         except Exception as error:
             self.status.set(f"HUD: {error}")
         self._timer = self.window.after(REFRESH_MS, self._refresh)

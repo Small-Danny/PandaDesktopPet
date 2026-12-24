@@ -27,6 +27,19 @@ from app.standby import PREPARED_ACTIONS, PREPARED_IMAGES, clear_standby_caches 
 from app.storage.settings import DEFAULT_RUNTIME, DEFAULT_SETTINGS, PersistenceService  # noqa: E402
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 class Sprite8BitPipelineTests(unittest.TestCase):
     def setUp(self) -> None:
         clear_standby_caches()
@@ -206,7 +219,9 @@ class LayeredPetIntegrationTests(unittest.TestCase):
             finally:
                 pet.close()
 
-    def test_stage3_cameo_celebration_dome_anniversary_use_8bit_ulw_and_zero_gdi_leak(self) -> None:
+    # The first-collection bubble is one more window (+5 GDI while it is open).
+    @patch("app.main.progression.milestone", return_value=None)
+    def test_stage3_cameo_celebration_dome_anniversary_use_8bit_ulw_and_zero_gdi_leak(self, _milestone) -> None:
         pet = PandaPet(data_dir=self.data_dir, use_layered=True)
         try:
             self.assertTrue(pet._use_ulw)
@@ -247,20 +262,29 @@ class LayeredPetIntegrationTests(unittest.TestCase):
             time.sleep(0.3)
             pet.root.update()
 
-            for timer_key in ("glyph_warmup", "desktop_warmup", "standby_warmup", "festival_welcome", "onboarding"):
+            def party() -> None:
+                pet.celebrate_together(duration_ms=3000)
+                while pet.group_celebration and pet.group_celebration.loading:
+                    pet.group_celebration._load_step()
+                pet._close_group_celebration()
+
+            # Fill the bounded photo cache first, and keep unrelated bubbles (the collection
+            # tip after 8 s) out: only growth per party would be a leak.
+            party()
+            for timer_key in ("glyph_warmup", "desktop_warmup", "standby_warmup", "festival_welcome",
+                              "onboarding", "collection_tip"):
                 tid = pet._loop_after.pop(timer_key, None)
                 if tid is not None:
                     try:
                         pet.window.after_cancel(tid)
                     except Exception:
                         pass
+            pet._dismiss_toast()
             gc.collect()
+            pet.root.update()
             gdi_base = current_process_gdi_objects()
             for _ in range(20):
-                pet.celebrate_together(duration_ms=3000)
-                while pet.group_celebration and pet.group_celebration.loading:
-                    pet.group_celebration._load_step()
-                pet._close_group_celebration()
+                party()
             gc.collect()
             pet.root.update()
             time.sleep(0.3)

@@ -43,6 +43,8 @@ DEFAULT_RUNTIME = {
     "companion_start_time": None,
     "total_companion_seconds": 0,
     "festival_welcome_seen": {},
+    "progression": {},
+    "feature_tips_seen": [],
 }
 RUNTIME_KEYS = frozenset(DEFAULT_RUNTIME)
 
@@ -97,6 +99,10 @@ class PersistenceService:
                 raise ValueError(f"invalid notify_bubble_style: {data['notify_bubble_style']}")
         elif DEFAULT_SETTINGS.keys() & data.keys():
             raise ValueError("settings fields must be stored in settings.json")
+        if "feature_tips_seen" in data:
+            tips = data["feature_tips_seen"]
+            if not isinstance(tips, list) or not all(isinstance(tip, str) for tip in tips):
+                raise ValueError("feature_tips_seen must be a list of strings")
         if "festival_welcome_seen" in data:
             seen = data["festival_welcome_seen"]
             if not isinstance(seen, dict) or any(not isinstance(k, str) or type(v) is not bool for k, v in seen.items()):
@@ -208,6 +214,11 @@ class PersistenceService:
             else:
                 self._atomic_write(path.with_suffix(".json.bak"), previous)
         self._atomic_write(path, encoded)
+
+    def save_runtime(self, runtime: dict) -> None:
+        """Commit a discovery independently of any pending preference changes."""
+        self._validate(runtime, "runtime")
+        self._save_file("runtime", self._encode(runtime))
 
     def save(self, settings: dict, runtime: dict) -> None:
         """Validate both before writing; failures propagate, and files commit separately."""

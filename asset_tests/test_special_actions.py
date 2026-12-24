@@ -33,6 +33,19 @@ from app.main import (  # noqa: E402
 from app.storage.settings import DEFAULT_RUNTIME, DEFAULT_SETTINGS, PersistenceService  # noqa: E402
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 def _color(i: int) -> tuple[int, int, int, int]:
     return (10 + i, 200, 30, 255)
 
@@ -95,6 +108,55 @@ class _PetCase(unittest.TestCase):
 
 
 class SpecialActionTest(_PetCase):
+    def _start_collection(self):
+        action = "special_pixel_win"
+        self.fake.approved[("chorong", action)] = 4
+        self.fake.frame_ms = 240
+        with mock.patch.object(self.pet, "_schedule_animate"):
+            self.assertTrue(self.pet.trigger_special_action(action))
+        return self.pet.coord.snapshot().active
+
+    def _tick_at(self, event, ms):
+        with mock.patch.object(self.pet.clock, "monotonic", return_value=event.started_at + ms / 1000):
+            delay = self._tick()
+        self.assertEqual(self.pet.coord.snapshot().active.event_id, event.event_id)
+        return delay
+
+    def test_collection_resize_restarts_frame_timing_without_extending_event(self):
+        event = self._start_collection()
+        for ms in (0, 240, 480):
+            self.assertAlmostEqual(self._tick_at(event, ms), 240, delta=1)
+        size = "large" if self.pet.settings["pet_size"] == "small" else "small"
+        with mock.patch.object(self.pet.clock, "monotonic", return_value=event.started_at + .61):
+            self.pet.set_pet_size(size)
+        self.assertEqual(self.pet.frame_idx, 0)
+        delays = [self._tick_at(event, ms) for ms in (720, 960, 1200)]
+        self.assertEqual(self.pet.frame_idx, 3)
+        self.assertEqual(self.pet.coord.snapshot().active.started_at, event.started_at)
+        self.assertTrue(all(abs(ms - 240) <= 1 for ms in delays), delays)
+
+    def test_collection_stall_rebases_then_compensates_only_small_draw_delays(self):
+        event = self._start_collection()
+        self.assertAlmostEqual(self._tick_at(event, 25), 215, delta=1)
+        delays = [self._tick_at(event, ms) for ms in (1240, 1480, 1745, 1960)]
+        self.assertEqual(self.pet.frame_idx, 5)
+        for actual, expected in zip(delays, (240, 240, 215, 240)):
+            self.assertAlmostEqual(actual, expected, delta=1, msg=str(delays))
+
+    def test_collection_action_replaces_idle_timer_and_accounts_for_draw_time(self):
+        action = "special_pixel_win"
+        self.fake.approved[("chorong", action)] = 4
+        self.fake.frame_ms = 240
+        self.pet.frame_idx = 7
+        with mock.patch.object(self.pet, "_schedule_animate") as schedule:
+            self.assertTrue(self.pet.trigger_special_action(action))
+            schedule.assert_called_once_with(0)
+        active = self.pet.coord.snapshot().active
+        self.assertAlmostEqual(active.request.duration_s, 2.88)
+        with mock.patch.object(self.pet.clock, "monotonic", return_value=active.started_at + .025):
+            self.assertAlmostEqual(self._tick(), 215, delta=1)
+        self.assertEqual(self.pet.frame_idx, 1)
+
     def test_approved_special_plays_every_frame_in_order_at_its_speed(self) -> None:
         self.assertTrue(self.pet.trigger_special_action("special_cartwheel"))
         snap = self.pet.coord.snapshot()
@@ -347,10 +409,13 @@ class GroupCelebrationTest(_PetCase):
         self.assertIsNone(self.pet.group_celebration)
         self.assertFalse(any(w.winfo_exists() for w in windows))
 
-    def test_celebrate_together_opens_all_guests_synchronously_without_stagger(self) -> None:
-        # Undo setUp's SYNC_BUDGET_S patch to prove celebrate_together itself does not stagger.
+    def test_ready_observes_complete_guest_roster_without_stagger(self) -> None:
+        # The non-worker compatibility path and the launcher share the same reveal contract.
+        seen = []
         with mock.patch("app.group_celebration.SYNC_BUDGET_S", 0.0):
-            self.pet.celebrate_together(duration_ms=1000)
+            self.pet.celebrate_together(duration_ms=1000, on_ready=lambda: seen.append(
+                self.pet.group_celebration.members_shown))
+        self.assertEqual(seen, [4])
         party = self.pet.group_celebration
         self.assertIsNotNone(party)
         self.assertFalse(party.loading)

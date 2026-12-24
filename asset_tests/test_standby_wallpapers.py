@@ -441,12 +441,22 @@ class OverlayTest(unittest.TestCase):
     def test_loader_uses_exact_approved_actions_at_the_parade_scale(self) -> None:
         # Pretend the approved "cheer" is tagged standby and "tea" (not in the registry) is too:
         # cheer loads at the walk height, tea would resolve to a basic fallback and is skipped.
-        ov = self._overlay(scene="starfield", wallpapers=())
+        ov = self._overlay(scene="starfield", wallpapers=(), today=dt.date(2026, 6, 1))
         lib = SpriteLibrary(resource_dir(), display_px=ov.sprite_px)
         if lib.registry is None:
             self.skipTest("registry missing")
         walk = lib.load_member("eunji", ov.win).get("walk")
-        with mock.patch.object(lib.registry, "actions", return_value=("cheer", "tea")):
+        orig_resolve = lib.registry.resolve
+
+        def resolve_with_standby(member, action):
+            spec = orig_resolve(member, action)
+            if spec is not None and action == "cheer" and "standby" not in spec.tags:
+                from dataclasses import replace
+                return replace(spec, tags=(*spec.tags, "standby"))
+            return spec
+
+        with mock.patch.object(lib.registry, "actions", return_value=("cheer", "tea")), \
+                mock.patch.object(lib.registry, "resolve", side_effect=resolve_with_standby):
             actions = ov._load_standby_actions(lib, "eunji", walk)
         own = set(SCENE_ACTIONS.get("starfield", {}).get("eunji", ()))   # the scene's own move loads too
         self.assertEqual(set(actions) - own, {"cheer"})

@@ -4,6 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.bubble import KawaiiSpeechBubble, emoji_icon
 from app.bubble_layout import is_emoji, iter_clusters
@@ -111,6 +112,29 @@ class BubbleRenderingTests(unittest.TestCase):
         card.message_canvas.yview_moveto(1.0)
         self.root.update()
         self.assertAlmostEqual(card.message_canvas.yview()[1],1.0,places=2)
+
+    def test_click_needs_press_and_release_inside_and_runs_after_close(self):
+        calls = []
+        card = self.bubble(on_close=lambda: calls.append("close"), on_click=lambda: calls.append("open"))
+        inside = SimpleNamespace(widget=card.canvas, x=1, y=1)
+        outside = SimpleNamespace(widget=card.canvas, x=card.canvas.winfo_width(), y=1)
+        card.on_bubble_click(inside)
+        card._on_dismiss_press(outside)
+        card.on_bubble_click(inside)
+        card._on_dismiss_press(inside)
+        card.on_bubble_click(outside)
+        self.root.update()
+        self.assertEqual(calls, [])
+        card._on_dismiss_press(inside)
+        card.on_bubble_click(inside)
+        self.assertEqual(calls, ["close"])
+        self.assertFalse(card.window.winfo_exists())
+        self.root.update_idletasks()
+        self.assertEqual(calls, ["close", "open"])
+        card = self.bubble(on_click=lambda: calls.append("unexpected"))
+        card.dismiss()
+        self.root.update()
+        self.assertEqual(calls, ["close", "open"])
 
     def test_dismiss_invokes_callback_once_and_keeps_parent(self):
         calls = []

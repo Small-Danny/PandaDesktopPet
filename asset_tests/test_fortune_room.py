@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import os
 import random
 import sys
@@ -43,6 +44,16 @@ def finish_upload(root, dialog):
 
 
 class FortuneAndNewDomeAssetsTests(unittest.TestCase):
+    def test_reading_lines_keep_clusters_and_balance_short_tail(self):
+        from app.bubble_layout import iter_clusters
+
+        for text in ("中文星光★️與朋友一起分享", "한글 🇰🇷 따뜻한 한마디", "Café 👩‍🎤 is open today"):
+            rows = fortune_room._reading_lines(text, lambda s: len(tuple(iter_clusters(s))), 7)
+            self.assertEqual([g for row in rows for g in iter_clusters(row) if not g.isspace()],
+                             [g for g in iter_clusters(text) if not g.isspace()])
+        self.assertEqual(fortune_room._reading_lines("One two three four", len, 14),
+                         ["One two", "three four"])
+
     def test_fortune_registry_and_scene_scoping(self) -> None:
         reg = AssetRegistry(ROOT / "work" / "asset_registry.json", ROOT)
         lib = SpriteLibrary(ROOT)
@@ -261,6 +272,83 @@ class FortuneRoomGuiTests(unittest.TestCase):
             finally:
                 dlg.close()
 
+    def test_cold_decode_never_runs_on_the_tk_thread(self):
+        import threading
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        fortune_room.clear_theater_cache()
+        real, seen, entered = fortune_room.open_resource_image, set(), threading.Event()
+
+        def opener(*args, **kwargs):
+            seen.add(threading.current_thread() is threading.main_thread())
+            entered.set()
+            return real(*args, **kwargs)
+
+        with patch.object(fortune_room, "open_resource_image", side_effect=opener):
+            dlg = fortune_room.FortuneRoomDialog(root, res_root=ROOT)
+            finish_upload(root, dlg)
+            self.assertEqual(seen, {False})
+            self.assertGreater(len(dlg._photos), 1)
+            self.assertIsNone(dlg._worker)      # the thread ends with its one job
+            dlg.close()
+
+            # Closing during the decode stops the thread before Tk goes away.
+            fortune_room.clear_theater_cache()
+            entered.clear()
+            dlg = fortune_room.FortuneRoomDialog(root, res_root=ROOT)
+            deadline = time.monotonic() + 5
+            while not entered.is_set() and time.monotonic() < deadline:
+                root.update()
+            thread = dlg._worker._thread
+            dlg.close()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(dlg._photos, [])
+
+    def test_closing_mid_decode_cannot_deadlock_on_tk_garbage(self):
+        """The worker's GC may free a Tk image, a call that waits for the thread joining it."""
+        import threading
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        entered, closing, took = threading.Event(), threading.Event(), []
+
+        def decode(*_args, yield_fn=None):
+            entered.set()
+            closing.wait(5)
+            gc.collect()
+            return ()
+
+        def close():
+            if not entered.is_set():
+                root.after(5, close)
+                return
+            holder = type("Holder", (), {})()
+            holder.me, holder.image = holder, tk.PhotoImage(master=root, width=2, height=2)
+            del holder
+            real_join = threading.Thread.join
+
+            def join(thread, timeout=None):
+                closing.set()
+                return real_join(thread, timeout)
+
+            started = time.monotonic()
+            with patch.object(threading.Thread, "join", join):
+                dlg.close()
+            took.append(time.monotonic() - started)
+            root.quit()
+
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with patch.object(fortune_room, "prepare_theater", side_effect=decode):
+            dlg = fortune_room.FortuneRoomDialog(root, res_root=ROOT)
+            root.after(5, close)
+            root.mainloop()
+        self.assertLess(took[0], fortune_room.WORKER_JOIN_TIMEOUT_S / 2)
+
     def test_egg_roll_boundary_and_keyboard_focus(self):
         root = tk.Tk()
         root.withdraw()
@@ -281,6 +369,9 @@ class FortuneRoomGuiTests(unittest.TestCase):
                 dlg.close()
 
     def setUp(self) -> None:
+        # Runs last, after root.destroy: a dead interpreter must be freed on this thread,
+        # not by the next dialog's decoding worker (Tcl_AsyncDelete aborts the process).
+        self.addCleanup(gc.collect)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self._old_data_dir = os.environ.get("PANDA_DATA_DIR")
@@ -464,7 +555,7 @@ class FortuneRoomGuiTests(unittest.TestCase):
             self.assertEqual(pet._visual_action(), "fortune_love_reading")
 
             items = build_pet_context_menu_items(pet)
-            special_sub = items[3].submenu
+            special_sub = next(item for item in items if item.tag_id == "row_special").submenu
             eunji_row = next(r for r in special_sub if "恩地" in r.label or "Eunji" in r.label)
             eunji_labels = {sub.label for sub in eunji_row.submenu}
             self.assertIn(t("special_move_eunji_fortune_love", pet.lang), eunji_labels)
@@ -517,6 +608,7 @@ class FortuneRoomGuiTests(unittest.TestCase):
         from PIL import ImageFont
 
         for dpi_mult, area_box in (
+            (2.0, WorkArea(0, 0, 3840, 2160)),
             (2.0, WorkArea(0, 0, 1280, 720)),
             (2.0, WorkArea(0, 0, 1920, 1080)),
             (2.0, WorkArea(-1008, 32, -24, 2032)),
@@ -540,6 +632,7 @@ class FortuneRoomGuiTests(unittest.TestCase):
                     dlg.skip_animation()
                     dlg.win.update_idletasks()
 
+                    self.assertAlmostEqual(dlg.k, dpi_mult, delta=0.02)
                     self.assertLessEqual(dlg.w, area_box.width - 24)
                     self.assertLessEqual(dlg.h, area_box.height - 24)
                     self.assertEqual(dlg._media_w, round(480 * dlg._draw_scale))
@@ -558,26 +651,30 @@ class FortuneRoomGuiTests(unittest.TestCase):
                     from app.foods import get_food_name
                     cases = [(member, i, line[lang]) for member, lines in GUARDIAN_LINES_FINAL.items()
                              for i, line in enumerate(lines)]
-                    member, line_id, _ = max(cases, key=lambda item: len(item[2]))
-                    dlg._daily = False
+                    c = dlg.canvas
+
+                    def span(value, px, weight):
+                        font = (fortune_room._font_family(lang), -dlg._s(px), weight)
+                        return c.tk.call("font", "measure", font, "-displayof", c, value)
+
+                    member, line_id, _ = max(cases, key=lambda item: span(item[2], 14, "normal"))
+                    foods = {g: max((f for f in FOODS.values() if food_is_safe(f, g)),
+                                    key=lambda f: span(get_food_name(f, lang), 13, "bold"))
+                             for g in {member, "chorong"}}
                     for card in (*fortune_room.TAROT_CARDS, fortune_room.CHORONG_EGG_CARD):
                         egg = card == fortune_room.CHORONG_EGG_CARD
                         guardian = "chorong" if egg else member
                         line = (max(range(len(CHORONG_EGG_LINES)), key=lambda i: len(CHORONG_EGG_LINES[i][lang]))
                                 if egg else line_id)
-                        food = max((f for f in FOODS.values() if food_is_safe(f, guardian)),
-                                   key=lambda f: len(get_food_name(f, lang)))
+                        food = foods[guardian]
                         dlg.reading = Reading(card.key, guardian, food["id"], line)
                         dlg.current_card = card
                         dlg._egg_shown = egg
-                        dlg._draw_reveal_contents()
-                        rects = [dlg.canvas.bbox(tag) for tag in ("mode_chip", "card_badge", "card_title",
-                                  "card_message", "card_lucky", "guardian_row", "food_row")]
-                        label = (card.key, lang, area_box)
-                        self.assertTrue(all(a[3] <= b[1] for a, b in zip(rects, rects[1:])), label)
-                        x0, y0, x1, y1 = dlg._reveal_bounds
-                        self.assertTrue(all(x0 <= a and y0 <= b and c <= x1 and d <= y1
-                                            for a, b, c, d in rects), (label, rects, dlg._reveal_bounds))
+                        for daily in (False, True):
+                            dlg._daily = daily
+                            dlg._egg_unlock = egg and daily
+                            dlg._draw_reveal_contents()
+                            self._assert_reading_layout(dlg, (card.key, lang, area_box, daily))
                     self.assertLess(dlg.canvas.bbox("dialog_title")[2], dlg.canvas.bbox("close_btn")[0])
                     for index in range(len(dlg._focus_handlers) - 1):
                         outer = dlg.canvas.bbox(f"btn_{index}")
@@ -615,6 +712,64 @@ class FortuneRoomGuiTests(unittest.TestCase):
             chars.discard(" ")
             bad = [ch for ch in sorted(chars) if bytes(fnt.getmask(ch)) == notdef]
             self.assertEqual(bad, [], f"missing glyphs for {lang} in {fpath.name}: {bad}")
+
+    def test_guardian_accents_are_distinct_and_readable(self) -> None:
+        from app.fortune_cards import GUARDIAN_LINES_FINAL
+
+        def light(color):
+            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in parts)
+            return .2126 * r + .7152 * g + .0722 * b
+
+        accents = fortune_room.GUARDIAN_ACCENTS
+        self.assertEqual(set(accents), set(GUARDIAN_LINES_FINAL))
+        self.assertEqual(len(set(accents.values())), 5)
+        for member, color in accents.items():
+            self.assertGreater((light(color) + .05) / (light("#33234f") + .05), 4.5, member)
+
+    def _assert_reading_layout(self, dlg, case):
+        from app.bubble_layout import iter_clusters
+
+        c = dlg.canvas
+        x0, y0, x1, y1 = dlg._reveal_bounds
+        blocks = [c.bbox(tag) for tag in ("card_meta", "card_title", "card_message", "guardian_row", "card_hints")]
+        self.assertTrue(all(a[3] < b[1] for a, b in zip(blocks, blocks[1:])), (case, blocks))
+        panel = c.bbox("reveal_panel")
+        self.assertTrue(x0 < panel[0] and y0 < panel[1] and panel[2] < x1 and panel[3] < y1, (case, panel))
+        self.assertLessEqual(abs((panel[1] - y0) - (y1 - panel[3])), 2, case)
+        self.assertLess(c.bbox("mode_chip_bg")[2], c.bbox("card_badge")[0], case)
+        self.assertLess(c.bbox("card_badge")[2], c.bbox("card_stars")[0], case)
+        self.assertEqual(len(c.find_withtag("card_stars")), len(tuple(iter_clusters(dlg.current_card.stars))))
+        self.assertLess(c.bbox("card_lucky")[2], x0 + (x1 - x0) // 2, case)
+        self.assertGreater(c.bbox("food_row")[0], x0 + (x1 - x0) // 2, case)
+        self.assertLess(c.bbox("guardian_name")[3], c.bbox("guardian_quote")[1], case)
+        if not dlg._egg_shown:
+            accent = fortune_room.GUARDIAN_ACCENTS[dlg.reading.guardian_id]
+            self.assertEqual({c.itemcget(i, "fill") for tag in ("guardian_name", "guardian_bar")
+                              for i in c.find_withtag(tag)}, {accent}, case)
+        text_boxes = [c.bbox(i) for i in c.find_withtag("reveal_panel") if c.type(i) == "text"]
+        for i, (x, y, r, b) in enumerate(text_boxes):
+            for xx, yy, rr, bb in text_boxes[:i]:
+                self.assertTrue(r <= xx or rr <= x or b <= yy or bb <= y, (case, text_boxes))
+
+        def text(tag):
+            return "".join(c.itemcget(i, "text") for i in c.find_withtag(tag)).replace(" ", "")
+
+        def size(tag):
+            return -int(c.tk.splitlist(c.itemcget(tag, "font"))[1])
+
+        self.assertGreater(size("card_title"), size("card_message"), case)
+        self.assertGreater(size("card_message"), size("card_lucky_label"), case)
+        self.assertEqual(text("card_message"), dlg.current_card.message[dlg.lang].replace(" ", ""), case)
+        self.assertEqual(text("card_title"), dlg.current_card.title[dlg.lang].replace(" ", ""), case)
+        self.assertEqual(text("card_lucky"), dlg.current_card.lucky[dlg.lang].replace(" ", "")
+                         .replace("：", "").replace(":", ""), case)
+        from app.foods import get_food_name
+        food = fortune_room.FOODS[dlg.reading.food_id]
+        self.assertEqual(text("food_row_value"), get_food_name(food, dlg.lang).replace(" ", ""), case)
+        for tag in ("card_message", "guardian_quote", "card_lucky_value", "food_row_value"):
+            for item in c.find_withtag(tag):
+                self.assertGreater(len(tuple(iter_clusters(c.itemcget(item, "text")))), 1, (case, tag))
 
     def test_standby_fortune_fps_honors_registry_frame_ms(self) -> None:
         wallpapers = load_wallpapers(ROOT)

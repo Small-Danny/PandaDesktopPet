@@ -25,8 +25,10 @@ class _Ev:
         self.x_root, self.y_root = x, y
 
 
+# A new profile celebrates its first collected action with a SYSTEM bubble; not the subject here.
+@mock.patch("app.main.progression.milestone", return_value=None)
 @mock.patch("app.main.get_system_idle_seconds", return_value=0.0)
-def test_c2_conflicts(_os_idle) -> None:
+def test_c2_conflicts(_os_idle, _milestone) -> None:
     pet = PandaPet()
     pet.calendar.enable_hourly_chime = False
     try:

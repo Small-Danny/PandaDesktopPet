@@ -14,6 +14,19 @@ from app.standby import PREPARED_IMAGES
 from app.storage.settings import DEFAULT_RUNTIME, DEFAULT_SETTINGS, PersistenceService
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 class AsyncSpritePreparationTest(unittest.TestCase):
     def test_negative_cache_has_a_count_limit(self):
         cache = ActionFrameCache(1024)
@@ -70,9 +83,12 @@ class AsyncSpritePreparationTest(unittest.TestCase):
             PersistenceService(data).save(dict(DEFAULT_SETTINGS, mode="manual", manual_character="chorong"),
                                           dict(DEFAULT_RUNTIME))
             pet = PandaPet(data_dir=data, async_sprites=True, use_layered=True)
+            self._beat_id = None
             try:
                 self._exercise_pet(pet)
             finally:
+                if self._beat_id is not None:
+                    pet.root.after_cancel(self._beat_id)
                 pet.close()
             self.assertFalse(pet._sprite_worker._thread.is_alive())
 
@@ -81,9 +97,9 @@ class AsyncSpritePreparationTest(unittest.TestCase):
 
         def beat():
             heartbeat.append(time.perf_counter())
-            pet.root.after(15, beat)
+            self._beat_id = pet.root.after(15, beat)
 
-        pet.root.after(15, beat)
+        self._beat_id = pet.root.after(15, beat)
 
         def wait_for(predicate, label):
             deadline = time.monotonic() + 35
@@ -141,7 +157,7 @@ class AsyncSpritePreparationTest(unittest.TestCase):
         self.assertLessEqual(max(row[2] for row in snapshots), MEMBER_CACHE_LIMIT)
         self.assertLessEqual(snapshots[-1][1], snapshots[0][1] + 4)
 
-    def test_festival_preview_waits_for_host_action_before_showing_bubble(self):
+    def test_festival_preview_waits_for_whole_roster_before_showing_bubble(self):
         PREPARED_IMAGES.clear()
         toasts: list[tuple[str, str | None]] = []
         with tempfile.TemporaryDirectory() as td, \
@@ -167,6 +183,8 @@ class AsyncSpritePreparationTest(unittest.TestCase):
 
                 def record_toast(msg, *args, **kwargs):
                     # When the bubble fires, the host must ALREADY have switched to the celebration action!
+                    self.assertEqual(pet.group_celebration.members_shown, 4)
+                    self.assertFalse(pet.group_celebration.loading)
                     toasts.append((pet.coord.action, pet._shown_action))
 
                 with patch.object(pet, "_toast", side_effect=record_toast):
@@ -180,8 +198,10 @@ class AsyncSpritePreparationTest(unittest.TestCase):
                         time.sleep(0.008)
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 self.assertEqual(len(toasts), 1)
-                self.assertIsNotNone(toasts[0][0])
+                self.assertEqual(toasts[0][0], "festival_new_year")
                 self.assertEqual(toasts[0][0], toasts[0][1])
+                self.assertGreater(pet.memory_snapshot()["group_live_bytes"], 0)
+                self.assertFalse(pet._celebration_photos)
                 print(f"\nCold preview_new_year_event -> synced pose+bubble: {elapsed_ms:.1f} ms ({toasts[0][0]})",
                       flush=True)
                 self.assertLess(elapsed_ms, 2000.0)

@@ -33,6 +33,17 @@ _ULW_SOURCE_CACHE_MAX_BYTES = 16 * 1024 * 1024
 def _ulw_cache_bytes(im: Image.Image) -> int:
     return im.width * im.height * 4
 
+
+def source_cache_bytes() -> int:
+    with _ULW_SOURCE_CACHE_LOCK:
+        return sum(_ulw_cache_bytes(im) for im in _ULW_SOURCE_CACHE.values())
+
+
+def clear_source_cache() -> None:
+    with _ULW_SOURCE_CACHE_LOCK:
+        _ULW_SOURCE_CACHE.clear()
+
+
 SHARPEN = ImageFilter.UnsharpMask(radius=0.8, percent=55, threshold=3)
 _AA_SUPERSAMPLE = 4
 _AA_BLUR = ImageFilter.GaussianBlur(radius=2.5)

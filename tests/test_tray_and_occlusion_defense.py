@@ -58,6 +58,19 @@ class TestTrayAndOcclusionDefense(unittest.TestCase):
         tray.on_hide_pet()
         hide_mock.assert_called_once()
 
+    def test_collection_follows_status_after_language_and_visibility_changes(self):
+        open_collection = MagicMock()
+        tray = PandaSystemTray(ROOT / "missing.png", on_collection=open_collection)
+        for lang in ("zh_TW", "ko", "en"):
+            if lang != "zh_TW":
+                tray.set_language(lang)
+                tray.set_visible_state(False)
+            items = tray.icon.menu.items
+            self.assertEqual([item.text for item in items[2:4]], [t("status_card", lang), t("collection", lang)])
+            items[3](tray.icon)
+            open_collection.assert_called_once_with()
+            open_collection.reset_mock()
+
     def test_tray_backward_compatible_toggle(self):
         toggle_mock = MagicMock()
         icon_path = ROOT / "work" / "foods" / "chicken_feet_64.png"

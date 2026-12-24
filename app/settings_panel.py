@@ -96,9 +96,9 @@ PANEL_I18N: dict[str, dict[str, str]] = {
         "en": "↺ Restore Defaults",
     },
     "sec_bubble_theme": {
-        "zh_TW": "💬 說話氣泡風格（僅變更桌面說話氣泡，不影響設定視窗；預設跟隨成員）",
-        "ko": "💬 말풍선 테마 (바탕화면 말풍선만 변경, 설정창 제외 · 기본 멤버별 자동)",
-        "en": "💬 Speech Bubble Theme (Desktop bubble only, not panels · Default Auto)",
+        "zh_TW": "💬 說話氣泡風格（只改桌面的說話氣泡；預設跟隨成員）",
+        "ko": "💬 말풍선 테마 (바탕화면 말풍선만 변경 · 기본 멤버별 자동)",
+        "en": "💬 Speech Bubble Theme (Desktop bubble only · Default Auto)",
     },
     "theme_auto_title": {
         "zh_TW": "✨ 預設：依成員自動切換專屬應援框 (Auto)",
@@ -106,9 +106,9 @@ PANEL_I18N: dict[str, dict[str, str]] = {
         "en": "✨ Default: Auto Switch by Active Member (Auto)",
     },
     "theme_auto_sub": {
-        "zh_TW": "切換角色時自動搭配成員應援色氣泡（設定與功能面板維持粉紅主題）",
-        "ko": "멤버 변경 시 전용 응원 말풍선 자동 적용 (설정·기능 패널은 핑크 테마 유지)",
-        "en": "Matches member cheering bubble on switch (settings & panels keep pink theme)",
+        "zh_TW": "切換成員時，氣泡會自動換成該成員的代表色",
+        "ko": "멤버를 바꾸면 말풍선도 그 멤버의 색으로 자동 변경돼요",
+        "en": "The bubble takes on the member's colour whenever you switch",
     },
     "sec_pet_size": {
         "zh_TW": "📏 桌寵尺寸",
@@ -580,7 +580,11 @@ class SettingsPanel:
         if char_key is not None and char_key in MEMBER_THEMES:
             self.char_key = char_key
         if lang is not None and lang in ("zh_TW", "ko", "en"):
-            self.lang = lang
+            changed, self.lang = lang != self.lang, lang
+            guide = getattr(self, "notif_guide", None)
+            if (changed and guide is not None and not getattr(guide, "closed", False)
+                    and hasattr(guide, "set_language")):
+                guide.set_language(lang)
         if not self.window.winfo_exists():
             return
         sig = (self.active_tab, self.char_key, self.lang)

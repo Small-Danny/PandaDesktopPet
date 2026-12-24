@@ -26,11 +26,13 @@ class PandaSystemTray:
         *,
         on_wake_pet: Callable[[], None] | None = None,
         on_hide_pet: Callable[[], None] | None = None,
+        on_collection: Callable[[], None] | None = None,
     ) -> None:
         self.on_wake_pet = on_wake_pet or on_toggle_show or (lambda: None)
         self.on_hide_pet = on_hide_pet or (lambda: None)
         self.on_toggle_show = on_toggle_show or self.on_wake_pet
         self.on_status_card = on_status_card or (lambda: None)
+        self.on_collection = on_collection or (lambda: None)
         self.on_exit = on_exit or (lambda: None)
         self.lang = lang
 
@@ -48,16 +50,20 @@ class PandaSystemTray:
 
         self.build_icon()
 
-    def build_icon(self) -> None:
+    def _build_menu(self) -> pystray.Menu:
         wake_label = t("tray_wake_pet", self.lang)
         hide_label = t("tray_hide_pet", self.lang)
-        menu = pystray.Menu(
+        return pystray.Menu(
             pystray.MenuItem(wake_label, lambda icon, item: self.on_wake_pet(), default=True),
             pystray.MenuItem(hide_label, lambda icon, item: self.on_hide_pet()),
             pystray.MenuItem(t("status_card", self.lang), lambda icon, item: self.on_status_card()),
+            pystray.MenuItem(t("collection", self.lang), lambda icon, item: self.on_collection()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(t("exit", self.lang), lambda icon, item: self.on_exit()),
         )
+
+    def build_icon(self) -> None:
+        menu = self._build_menu()
         tip = t("tray_tip", self.lang)
         # pystray names its window class after id(icon). An earlier icon whose class is
         # still registered can have had the same address (WinError 1410); holding the
@@ -75,19 +81,16 @@ class PandaSystemTray:
     def set_visible_state(self, visible: bool) -> None:
         self.is_visible = visible
         if self.icon:
-            wake_label = t("tray_wake_pet", self.lang)
-            hide_label = t("tray_hide_pet", self.lang)
-            menu = pystray.Menu(
-                pystray.MenuItem(wake_label, lambda icon, item: self.on_wake_pet(), default=True),
-                pystray.MenuItem(hide_label, lambda icon, item: self.on_hide_pet()),
-                pystray.MenuItem(t("status_card", self.lang), lambda icon, item: self.on_status_card()),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem(t("exit", self.lang), lambda icon, item: self.on_exit()),
-            )
-            self.icon.menu = menu
+            self.icon.menu = self._build_menu()
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
 
     def set_language(self, lang: str) -> None:
         self.lang = lang
+        if self.icon:
+            self.icon.title = t("tray_tip", self.lang)
         self.set_visible_state(self.is_visible)
 
     def start(self) -> None:

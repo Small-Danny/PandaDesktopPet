@@ -20,7 +20,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Optional
+from typing import Callable, Optional
 
 from .contracts import Clock, Priority, SystemClock
 
@@ -43,6 +43,8 @@ class SpeechRequest:
     speaker: Optional[str] = None  # member key shown as the bubble title; None = host pet
     anchor_size: Optional[tuple[int, int]] = None  # (w, h) of the anchor target; None = host sprite
     origin: str = "pet"            # "profile_card": shown at the card, the pet is left alone
+    quote_id: str = ""
+    on_click: Optional[Callable[[], None]] = None
 
 
 class SpeechDecision(str, Enum):

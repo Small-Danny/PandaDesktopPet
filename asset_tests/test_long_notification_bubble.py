@@ -42,7 +42,7 @@ except Exception:
 
 from PIL import Image, ImageChops  # noqa: E402
 
-from app.bubble import RESUME_MIN_MS, KawaiiSpeechBubble, effective_duration_ms  # noqa: E402
+from app.bubble import RESUME_MIN_MS, KawaiiSpeechBubble, effective_duration_ms, reading_time_ms  # noqa: E402
 from app.bubble_themes import THEMES  # noqa: E402
 from app.i18n import t  # noqa: E402
 from app.platform.win32 import WorkArea  # noqa: E402
@@ -327,6 +327,9 @@ class NotificationBehaviourTest(unittest.TestCase):
         self.assertEqual(effective_duration_ms("字" * 500, 4200), 10000)
         self.assertEqual(effective_duration_ms("字" * 500, 15000), 15000)   # never shortened
         self.assertEqual(effective_duration_ms("a " * 80, 4200), 4200)      # spaces don't count
+        self.assertEqual(reading_time_ms("字" * 30), 5100)
+        self.assertEqual(reading_time_ms("a b" * 30), 5100)
+        self.assertEqual(reading_time_ms("字" * 500), 10000)
 
     def test_relay_styles_fit_safe_area_and_scroll_at_96_and_192_dpi(self) -> None:
         scaling = self.root.tk.call("tk", "scaling")

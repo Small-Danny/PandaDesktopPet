@@ -11,6 +11,19 @@ from app.main import PandaPet
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 class FakeDesktop:
     def __init__(self):
         self.positions = []

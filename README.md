@@ -45,7 +45,7 @@ certutil -hashfile "下載檔案的完整路徑.zip" SHA256
 ### 功能特色
 
 - 五位熊貓：初瓏（隆咚 / Rongdoong）、普美（普咚 / Bbomdoong）、恩地（恩咚 / Meungdoong）、南珠（南咚 / Namdoong）、夏榮（夏咚 / Hadoong）；支援自動輪值或手動選角，小 / 中 / 大尺寸與高 DPI 縮放。
-- 走路、睡覺、餵食、氣泡陪伴互動、角色檔案卡、生日提醒、節慶換裝、跨年倒數與五人集體慶祝；內建 **56 種食物**。
+- 走路、睡覺、餵食、氣泡陪伴互動、角色檔案卡、生日提醒、節慶換裝、跨年倒數與五人集體慶祝；內建 **64 種食物**。
 - **14 個待機畫面 = 4 個手繪動態場景 + 10 張插畫桌布**（占卜室已包含在這 10 張內；另有獨立恩地塔羅占卜對話框，不另算一張待機桌布）。
 - 大巨蛋棒球應援、普美正面歡呼、恩地個唱想像舞台 **8 套服裝（含開場服裝）**；粉絲想像場景不代表真實演出公告，占卜僅供娛樂。
 - **4 款自訂游標 + 1 個系統預設選項**，可僅程式內或全域套用，正常退出時自動還原全域游標。支援繁體中文 / 韓文 / 英文即時切換。
@@ -111,7 +111,7 @@ certutil -hashfile "다운로드한 파일의 전체 경로.zip" SHA256
 ### 기능
 
 - 다섯 멤버 판다: 초롱 (롱둥이 / Rongdoong), 보미 (뽐둥이 / Bbomdoong), 은지 (믕둥이 / Meungdoong), 남주 (남둥이 / Namdoong), 하영 (하둥이 / Hadoong). 자동 순환 또는 수동 선택, **작게 / 보통 / 크게** 크기와 높은 DPI 배율을 지원합니다.
-- 걷기, 잠자기, 먹이 주기, 말풍선 응원 문구, 프로필 카드, 생일 알림, 명절 의상, 새해 카운트다운과 단체 축하. 음식은 **56종**입니다.
+- 걷기, 잠자기, 먹이 주기, 말풍선 응원 문구, 프로필 카드, 생일 알림, 명절 의상, 새해 카운트다운과 단체 축하. 음식은 **64종**입니다.
 - **대기 화면 14개 = 직접 그린 장면 4개 + 일러스트 배경 10개**. 점술방은 이 10개에 포함되며, 별도의 은지 점술 대화창은 추가 배경으로 세지 않습니다.
 - 돔 야구 응원, 보미의 정면 응원, 은지의 상상 속 솔로 콘서트 **의상 8벌 (오프닝 포함)**. 실제 공연 공지가 아닌 팬 창작 장면이며, 점술은 오락용입니다.
 - **사용자 지정 커서 4종 + 시스템 기본값 1개**, 앱 내부 또는 전역 적용과 정상 종료 시 전역 커서 자동 복원. 번체 중국어 / 한국어 / 영어를 즉시 전환합니다.
@@ -177,7 +177,7 @@ certutil -hashfile "full path to your downloaded file.zip" SHA256
 ### Features
 
 - Five pandas: Chorong (Rongdoong), Bomi (Bbomdoong), Eunji (Meungdoong), Namjoo (Namdoong), and Hayoung (Hadoong); automatic rotation or manual selection, Small / Medium / Large sizes, and high-DPI scaling.
-- Walking, sleeping, feeding, encouraging speech bubbles, profile cards, birthday reminders, seasonal outfits, New Year countdowns, and group celebrations; **56 foods**.
+- Walking, sleeping, feeding, encouraging speech bubbles, profile cards, birthday reminders, seasonal outfits, New Year countdowns, and group celebrations; **64 foods**.
 - **14 standby views = 4 drawn scenes + 10 illustrated wallpapers**. The fortune room is included in those ten; the separate Eunji fortune dialog is not counted as an additional wallpaper.
 - Dome baseball cheering, Bomi's front-facing cheer, and **8 outfits (including the opening outfit)** for Eunji's imagined solo concert. These fan-created scenes are not real concert announcements, and fortune readings are for entertainment only.
 - **4 custom cursors + 1 system-default option**, app-only or global, with automatic global cursor restoration on normal exit. Live Traditional Chinese / Korean / English switching.

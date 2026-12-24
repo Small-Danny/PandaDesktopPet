@@ -122,7 +122,8 @@ class PetTest(unittest.TestCase):
         members = [i for i in flyout if i.submenu]
         self.assertEqual(len(members), 5)
         bomi = members[1].submenu
-        self.assertEqual(len(bomi), 5)                                  # back, gorilla, taekwondo, mukbang, lightstick
+        self.assertEqual(len(bomi), 6)                                  # back, gorilla, taekwondo, mukbang, puppy, lightstick
+        self.assertIn("🐶 普美：抱抱小狗", [getattr(row, "label", row) for row in bomi])
         self.assertEqual(len([i for i in bomi[0].submenu if i.submenu]), 5)   # back returns to the members
         with mock.patch.object(self.pet, "trigger_special_action") as run:
             bomi[2].command()
@@ -138,8 +139,9 @@ class FoodScrollTest(unittest.TestCase):
         self.addCleanup(panel.close)
         self.assertEqual(panel.active_tab, "meal")              # three category tabs, no "all"
         last = filter_foods_by_tab("meal")[-1]["id"]
-        panel.scroll_rows(99)                                   # 30 meals = 5 rows: nothing hidden
+        panel.scroll_rows(99)                                   # 34 meals = 6 rows: one row scrolls away
         self.assertTrue(panel.canvas.find_withtag(f"food_{last}"))
+        panel.scroll_rows(-99)
         self.assertTrue(panel.canvas.find_withtag("food_chicken_feet"))
         panel.select_tab("drink")
         self.assertTrue(panel.canvas.find_withtag("food_americano"))

@@ -266,6 +266,36 @@ class TestCameo(Base):
         self.assertIsNone(self.c.snapshot().active)
         self.assertEqual(self.c.snapshot().member, "bomi")
 
+    def test_member_change_drops_her_events_and_keeps_system_ones(self) -> None:
+        for priority in (Priority.USER, Priority.SPONTANEOUS):
+            with self.subTest(priority=priority):
+                self.setUp()
+                own = self.c.submit(req("special.trick", priority))
+                self.c.set_member("bomi")
+                snap = self.c.snapshot()
+                self.assertIsNone(snap.active)
+                self.assertIsNone(snap.pending_id)
+                self.c.on_frame_boundary()
+                self.assertIsNone(self.c.snapshot().active)
+                self.assertIn((own.event_id, "member_changed"),
+                              [(e.event_id, e.reason) for e in self.events if e.type is Ev.CANCELLED])
+        self.setUp()
+        active = self.c.submit(req("reminder", Priority.SYSTEM))
+        self.c.on_frame_boundary()
+        queued = self.c.submit(req("birthday", Priority.SYSTEM))
+        self.c.set_member("bomi")
+        self.assertEqual(self.c.snapshot().active.event_id, active.event_id)
+        self.assertEqual(self.c.snapshot().queue, (queued.event_id,))
+        self.c.finish(active.event_id)
+        self.assertEqual(self.c.snapshot().active.event_id, queued.event_id)
+
+    def test_member_change_with_pending_system_still_starts_it(self) -> None:
+        self.c.submit(req("special.trick", Priority.USER))
+        birthday = self.c.submit(req("birthday", Priority.SYSTEM))
+        self.c.set_member("bomi")
+        self.c.on_frame_boundary()
+        self.assertEqual(self.c.snapshot().active.event_id, birthday.event_id)
+
     def test_set_mode_cameo_forbidden(self) -> None:
         with self.assertRaises(ValueError):
             self.c.set_mode(GlobalMode.CAMEO)

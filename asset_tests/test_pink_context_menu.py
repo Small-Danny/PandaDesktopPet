@@ -5,6 +5,7 @@ Run:  python -m unittest tests.test_pink_context_menu -v
 from __future__ import annotations
 
 import contextlib
+import subprocess
 import sys
 import tkinter as tk
 import types
@@ -99,13 +100,62 @@ class PinkContextMenuTest(unittest.TestCase):
             self.assertLessEqual(my + menu.h, 1040)
 
             # Open Special Moves, drill into Bomi (the only member with moves here), play Gorilla
-            self.assertTrue(menu.activate_item(3))
+            self.assertTrue(menu.activate_item(next(i for i, row in enumerate(items) if row.tag_id == "row_special")))
             self.assertIsNotNone(menu._sub_window)
             sx, sy = menu.last_sub_clamped_pos
             self.assertGreaterEqual(sx, 0)
             self.assertTrue(menu.activate_submenu_item(0))
             self.assertTrue(menu.activate_submenu_item(1))
             self.assertEqual(pet.triggered_specials, [("special_gorilla", "bomi")])
+
+    def test_retained_menu_releases_fonts_before_interpreter_exit(self):
+        # Keep the menu alive at module scope, including during Python teardown.
+        # The native crash occurs after root.destroy(), beyond a unittest assertion.
+        probe = """
+import tkinter as tk
+from app.pink_context_menu import PinkContextMenu, build_pet_context_menu_items
+from tests.test_pink_context_menu import _DummyPet
+root = tk.Tk()
+root.withdraw()
+root.tk.call("tk", "scaling", 192 / 72)
+pet = _DummyPet(lang="en", char_key="hayoung")
+pet.developer_mode = True
+menus = []
+for parent_close in (False, True):
+    menu = PinkContextMenu(root, lang="en", char_key="hayoung", items=build_pet_context_menu_items(pet),
+                           anchor_x=1279, anchor_y=719, work_area=(0, 0, 1280, 720))
+    menus.append(menu)
+    root.update_idletasks()
+    assert menu._font_cache
+    if parent_close:
+        root.destroy()
+    else:
+        menu.close()
+        menu.close()
+    assert not menu._font_cache and not menu._icon_refs
+print("destroyed", flush=True)
+"""
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-X", "faulthandler", "-c", probe],
+                                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("destroyed", result.stdout)
+
+    def test_direct_status_and_collection_entries(self):
+        for lang in ("zh_TW", "ko", "en"):
+            pet = _DummyPet(lang=lang)
+            pet.show_status_card = mock.Mock()
+            pet.open_collection_panel = mock.Mock()
+            actions, status, collection = build_pet_context_menu_items(pet)[:3]
+            self.assertEqual([i.tag_id for i in (actions, status, collection)],
+                             ["row_actions", "row_status", "row_collection"])
+            self.assertEqual(actions.label, t("menu_actions", lang))
+            for item, key, command in ((status, "status_card", pet.show_status_card),
+                                       (collection, "collection", pet.open_collection_panel)):
+                self.assertIsNone(item.submenu)
+                self.assertEqual(item.label, t(key, lang))
+                self.assertNotIn(item.label, [row.label for row in actions.submenu])
+                item.command()
+                command.assert_called_once_with()
 
     def test_stay_in_place_toggle_in_action_sub(self) -> None:
         """Verify stay_in_place toggle is present in action_sub and correctly bound."""
@@ -406,7 +456,8 @@ class PinkContextMenuTest(unittest.TestCase):
             set_mouse_cursor=lambda k: selected_cursors.append(k),
         )
         items = build_pet_context_menu_items(pet)
-        cursor_row = next(r for r in items if r.tag_id == "row_cursor")
+        settings_tools = next(r for r in items if r.tag_id == "row_settings_tools")
+        cursor_row = next(r for r in settings_tools.submenu if r.tag_id == "row_cursor")
         self.assertIsNotNone(cursor_row.submenu)
         self.assertEqual(len(cursor_row.submenu), 5)
         # Check checked state
@@ -438,6 +489,37 @@ class PinkContextMenuTest(unittest.TestCase):
         drawer._on_drag_end(types.SimpleNamespace())
         self.assertIsNone(drawer.drag_offset_x)
         self.assertIsNone(drawer.drag_offset_y)
+
+    def test_main_menu_consolidated_and_member_special_prefixes_aligned(self) -> None:
+        from app.i18n import t
+
+        moves = {
+            "namjoo": ("special_boxing", "scene_flamingo", "special_violet_bubbles", "special_chef_flip"),
+            "hayoung": ("special_soccer_kick", "special_gaming", "special_keeper_save",
+                        "special_pixel_win", "special_scarf_cheer"),
+        }
+        pet = types.SimpleNamespace(
+            lang="zh_TW",
+            char_key="hayoung",
+            settings={},
+            recent_notifications=[],
+            developer_mode=True,
+            available_special_actions=lambda m: moves.get(m, ()),
+        )
+        items = build_pet_context_menu_items(pet)
+        non_sep = [r for r in items if not r.is_separator]
+        # 10 main rows + exit = 11 clickable top-level rows
+        self.assertEqual(len(non_sep), 11)
+        tools_row = next(r for r in items if r.tag_id == "row_settings_tools")
+        tool_tags = {r.tag_id for r in tools_row.submenu if not r.is_separator}
+        self.assertEqual(tool_tags, {"row_settings", "row_cursor", "row_lang", "row_dev"})
+
+        # All Namjoo & Hayoung new moves share the "<emoji> <member>:" prefix across all 3 languages
+        for lang, expected_prefix in (("zh_TW", ("南珠：", "夏榮：")), ("ko", ("남주:", "하영:")), ("en", ("Namjoo:", "Hayoung:"))):
+            for key in ("special_move_violet_bubbles", "special_move_chef_flip"):
+                self.assertIn(expected_prefix[0], t(key, lang))
+            for key in ("special_move_keeper_save", "special_move_pixel_win", "special_move_scarf_cheer"):
+                self.assertIn(expected_prefix[1], t(key, lang))
 
 
     def test_menu_ignores_an_unpaired_release_over_food_cafe(self) -> None:

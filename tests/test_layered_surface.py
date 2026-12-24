@@ -368,7 +368,12 @@ class LayeredSpriteSurfaceWin32RealTests(unittest.TestCase):
         shot = None
         if not occluded:
             try:
-                shot = ImageGrab.grab(bbox=(320, 340, 500, 460))
+                # Without DPI awareness Tk places windows in virtual pixels while the grab is
+                # physical (3200 vs 1600 wide at 192 DPI): crop by the measured ratio.
+                screen = ImageGrab.grab()
+                ratio = screen.width / user32.GetSystemMetrics(0)
+                box = tuple(round(v * ratio) for v in (320, 340, 500, 460))
+                shot = screen.crop(box).resize((180, 120), Image.Resampling.NEAREST)
             except OSError:
                 shot = None
         if shot is None:

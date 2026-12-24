@@ -28,7 +28,7 @@ from PIL import Image  # noqa: E402
 
 import app.bubble as bubble_mod  # noqa: E402
 from app.bubble import KawaiiSpeechBubble  # noqa: E402
-from app.bubble_layout import is_emoji, iter_clusters, layout_lines  # noqa: E402
+from app.bubble_layout import _can_break, is_emoji, iter_clusters, layout_lines  # noqa: E402
 from app.bubble_themes import THEMES  # noqa: E402
 from app.food_panel import FoodCafePanel, filter_foods_by_tab  # noqa: E402
 from app.platform.win32 import WorkArea  # noqa: E402
@@ -64,8 +64,8 @@ def reference_layout_lines(text, max_width, measure, emoji_width):
                     lines.append(tuple(pending))
                     pending.clear()
                     break
-                split = next((i + 1 for i in range(len(pending) - 2, -1, -1)
-                              if pending[i].isspace()), len(pending) - 1)
+                split = next((i for i in range(len(pending) - 1, 0, -1)
+                              if _can_break(pending[i - 1], pending[i])), len(pending) - 1)
                 lines.append(tuple(pending[:split]))
                 pending = pending[split:]
         if pending or not paragraph:

@@ -17,11 +17,12 @@ import sys
 import time
 import tkinter as tk
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
 from PIL import Image, ImageTk
 
-from app.action_frames import load_exact_action
+from app.action_frames import ActionFrames, load_exact_action
 from app.platform.layered_surface import LayeredSpriteSurface
 from app.sprite_polish import alpha_bleed, polish_frame
 from app.sprites import ALPHA_THRESHOLD, SpriteLibrary
@@ -173,6 +174,83 @@ def scale_sprite_frame(src_im: Image.Image, scale: float, library, *, default_bi
     return im
 
 
+@dataclass(frozen=True)
+class PreparedParty:
+    host: ActionFrames
+    guests: tuple[tuple[str | None, ActionFrames, bool], ...]
+    slots: list[int | None]
+    scale: float
+    scaled_host: ActionFrames | None
+
+
+def prepare_party(library, host, host_action, fallback, roster, host_box, area, *, yield_fn):
+    """One cancellable worker job. Never touch Tk, the pet, or the PhotoImage LRU here."""
+    from app.standby import _prepare_member_pil, walk_feet_point
+
+    try:
+        main = load_exact_action(library, host, host_action, yield_fn=yield_fn)
+    except Exception:
+        log.exception("prepare_party: host action %s.%s failed", host, host_action)
+        main = None
+    if main is None and host_action != fallback:
+        try:
+            main = load_exact_action(library, host, fallback, yield_fn=yield_fn)
+        except Exception:
+            log.exception("prepare_party: host fallback %s.%s failed", host, fallback)
+            main = None
+    if main is None:
+        return None
+    guests = []
+    for member, action in roster:
+        yield_fn()
+        reference = None if member else next((m for m, _ in roster if m), host)
+        try:
+            loaded = load_exact_action(library, member, action, scale_member=reference, yield_fn=yield_fn)
+        except Exception:
+            log.exception("prepare_party: guest %s.%s failed; trying cheer fallback", member, action)
+            loaded = None
+        cheer = loaded is None
+        if cheer:
+            if member is None:
+                continue
+            try:
+                base = _prepare_member_pil(library, member, yield_fn)
+            except Exception:
+                log.exception("prepare_party: guest %s base cheer failed; omitting guest", member)
+                continue
+            if not base or not base[0].get("cheer"):
+                log.warning("prepare_party: guest %s has no cheer frames; omitting guest", member)
+                continue
+            loaded = ActionFrames("cheer", tuple(base[0]["cheer"]), CHEER_MS, True)
+        guests.append((member, loaded, cheer))
+
+    x, width = host_box
+    dx = main.offset[0]
+    bounds = (x + min(0, dx), x + max(width, dx + main.frames[0].width))
+    slots, scale = roster_layout(bounds, area, [(g.offset[0], g.frames[0].width) for _, g, _ in guests])
+    scaled = None
+    if scale < 1.0:
+        def shrink(loaded, offset):
+            frames = []
+            for frame in loaded.frames:
+                yield_fn()
+                frames.append(scale_sprite_frame(frame, scale, library))
+            return ActionFrames(loaded.action, tuple(frames), loaded.frame_ms, loaded.loop, offset)
+
+        feet = walk_feet_point(library.display_px)
+        scaled = shrink(main, tuple(round(f + (d - f) * scale) for f, d in zip(feet, main.offset)))
+        shrunk_guests = []
+        shrunk_slots = []
+        for (m, g, cheer), slot in zip(guests, slots):
+            try:
+                shrunk_guests.append((m, shrink(g, g.offset), cheer))
+                shrunk_slots.append(slot)
+            except Exception:
+                log.exception("prepare_party: scaling guest %s failed; omitting guest", m)
+        guests, slots = shrunk_guests, shrunk_slots
+    return PreparedParty(main, tuple(guests), slots, scale, scaled)
+
+
 def _should_use_ulw(use_layered: bool | None) -> bool:
     if use_layered is not None:
         return bool(use_layered) and sys.platform == "win32"
@@ -200,6 +278,7 @@ class GroupCelebration:
         stagger: bool = False,
         *,
         use_layered: bool | None = None,
+        prepared: PreparedParty | None = None,
     ) -> None:
         self.parent = parent
         self._use_ulw = _should_use_ulw(use_layered)
@@ -214,7 +293,8 @@ class GroupCelebration:
         self.on_done = on_done
         self.on_placed = on_placed
         self.photo_cache = photo_cache           # shared between parties: a repeat skips decoding
-        self.windows: list[tuple[tk.Toplevel, tk.Canvas, int, list[tk.PhotoImage], float, bool]] = []
+        self.windows: list[tuple[tk.Toplevel, tk.Canvas, int | None,
+                                 Sequence[tk.PhotoImage | Image.Image], float, bool]] = []
         self.surfaces: dict[tk.Toplevel, LayeredSpriteSurface] = {}
         self._canvas_surfaces: dict[tk.Canvas, LayeredSpriteSurface] = {}
         self.omitted: list[str | None] = []
@@ -229,9 +309,19 @@ class GroupCelebration:
         self._area = area
         self._host_bounds = host_bounds or (pet_box[0], pet_box[0] + pet_box[2])
         self._pending = [(member, action(member) if callable(action) and member else action)
-                         for member in guests]
+                         for member in guests] if prepared is None else []
         self._prepared: list[tuple] = []
         self._end = parent.after(duration_ms, self.close)
+        if prepared is not None:
+            try:
+                for member, loaded, cheer in prepared.guests:
+                    self._prepared.append((member, loaded.frames, loaded.frame_ms, cheer, *loaded.offset))
+                self._place((prepared.slots, prepared.scale))
+            except Exception:
+                self.on_done = None
+                self.close()
+                raise
+            return
         # Cached guests appear at once. A cold guest costs ~100 ms of decoding at 240 px,
         # so with stagger, past the budget the rest load one per Tk turn while the host plays.
         deadline = time.monotonic() + SYNC_BUDGET_S
@@ -259,11 +349,11 @@ class GroupCelebration:
         else:
             self._place()
 
-    def _place(self) -> None:
+    def _place(self, layout=None) -> None:
         """Lay out every prepared guest at once (layout needs all widths) and open her window."""
         _pet_x, pet_y, _w, h = self._pet_box
         prepared, self._prepared = self._prepared, []
-        slots, scale = roster_layout(self._host_bounds, self._area,
+        slots, scale = layout or roster_layout(self._host_bounds, self._area,
                                      [(e[4], e[1][0].width()) for e in prepared])
         self.guest_scale = scale
         for (member, frames, frame_ms, ping_pong, dx, dy), x in zip(prepared, slots):
@@ -271,11 +361,14 @@ class GroupCelebration:
                 self.omitted.append(member)
                 log.warning("group celebration: no uncropped slot for %s", member or "visitor")
                 continue
-            if scale < 1.0:
+            if layout is None and scale < 1.0:
                 frames = self._scaled(frames, scale)
             # A large canvas is offset so her feet land on the slot's feet point; a shrunk
             # one keeps the base box's bottom (her feet) on the pet's feet line.
-            fw, fh = frames[0].width(), frames[0].height()
+            if layout is None:
+                fw, fh = frames[0].width(), frames[0].height()
+            else:
+                fw, fh = frames[0].size
             top = pet_y + dy if scale >= 1.0 else pet_y + h - round((h - dy) * scale)
             wx = x + dx
             win = tk.Toplevel(self.parent)
@@ -307,11 +400,17 @@ class GroupCelebration:
                     pass
             canvas = tk.Canvas(win, width=fw, height=fh, bg=BG, highlightthickness=0)
             canvas.pack()
-            item = canvas.create_image(0, 0, anchor="nw", image=frames[0])
+            # A prepared ULW guest only needs the worker's PIL frames. Materialize
+            # Tk copies exclusively for ColorKey (including per-window fallback).
+            if layout is not None and surf is None:
+                frames = [self._make_photo(im, self.parent) for im in frames]
+            item = None if layout is not None and surf is not None else canvas.create_image(
+                0, 0, anchor="nw", image=frames[0])
             win.geometry(f"{fw}x{fh}+{wx}+{top}")
             win.update_idletasks()
             if surf is not None:
-                first_pil = getattr(frames[0], "_pil_image", None) or ImageTk.getimage(frames[0])
+                first_pil = frames[0] if item is None else (
+                    getattr(frames[0], "_pil_image", None) or ImageTk.getimage(frames[0]))
                 surf.present(first_pil, x=wx, y=top, opacity=1.0)
                 win.deiconify()
                 surf.set_visibility(True, reorder=False)
@@ -387,6 +486,12 @@ class GroupCelebration:
     def members_shown(self) -> int:
         return len(self.windows)
 
+    def live_frame_bytes(self) -> int:
+        """Active windows can share frames with the legacy photo cache."""
+        return sum(sum(im.width * im.height * 4 for im in frames) if item is None
+                   else _photo_cache_bytes((frames,))
+                   for _, _, item, frames, _, _ in self.windows)
+
     @property
     def loading(self) -> bool:
         """True while cold guests are still being decoded (their windows are not open yet)."""
@@ -405,11 +510,12 @@ class GroupCelebration:
             try:
                 photo = frames[self.frame_index(len(frames), frame_ms, ping_pong, elapsed_ms)]
                 if self._shown_photos.get(canvas) is not photo:
-                    canvas.itemconfigure(item, image=photo)
+                    if item is not None:
+                        canvas.itemconfigure(item, image=photo)
                     self._shown_photos[canvas] = photo
                     surf = canvas_surfaces.get(canvas)
                     if surf is not None and not surf.closed:
-                        pil_im = getattr(photo, "_pil_image", None) or ImageTk.getimage(photo)
+                        pil_im = photo if item is None else (getattr(photo, "_pil_image", None) or ImageTk.getimage(photo))
                         surf.present(pil_im)
             except (tk.TclError, OSError):
                 pass

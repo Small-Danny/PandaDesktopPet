@@ -9,7 +9,9 @@ Member Characteristics & Hobbies:
 
 In addition, loads the tri-lingual companion lines (COMPANION_LINE) from
 'work/quotes.json'. They are written for this program in each member's voice and
-are not things the members actually said.
+are not things the members actually said. Rows marked MEMBER_SAID (quote_id "said.*")
+are the exception: real words, whose sources stay in work/member_said_sources.json
+(internal, never shipped or shown).
 """
 from __future__ import annotations
 
@@ -19,11 +21,14 @@ import re
 from pathlib import Path
 
 from app.paths import resource_dir
+from app.engine.progression import quote_catalog
 from app.resource_store import read_resource_bytes, resource_exists
 
 ROOT = resource_dir()
 QUOTES_JSON_PATH = ROOT / "work" / "quotes.json"
 QUOTES_TXT_PATH = ROOT / "work" / "apink成員暖心語錄.txt"
+
+NEW_QUOTE_CHANCE = 0.65      # share of picks reserved for lines not collected yet
 
 # 1. Base Member Info & Characteristic Quotes
 MEMBER_INFO: dict[str, dict[str, any]] = {
@@ -240,7 +245,8 @@ def _load_all_warm_quotes() -> dict[str, list[dict[str, str]]]:
     if resource_exists(QUOTES_JSON_PATH):
         try:
             raw = read_resource_bytes(QUOTES_JSON_PATH).decode("utf-8-sig")
-            return json.loads(raw)
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
         except Exception:
             pass
 
@@ -303,44 +309,103 @@ def get_companion_line_badge(lang: str = "zh_TW") -> str:
     }.get(lang, "🐼 粉熊日常陪伴")
 
 
+def get_said_badge(lang: str = "zh_TW") -> str:
+    """Badge for lines the member really said (MEMBER_SAID). The source is never shown."""
+    return {"zh_TW": "💬 成員原話", "ko": "💬 멤버가 전한 말", "en": "💬 In Her Own Words"}.get(lang, "💬 成員原話")
+
+
+def quote_badge(quote_id: str, default: str, lang: str) -> str:
+    return get_said_badge(lang) if quote_id.startswith("said.") else default
+
+
 def get_random_verified_quote(char_key: str, lang: str = "zh_TW") -> tuple[str, str, dict] | None:
     """Retired: no attributed quotes ship any more. Kept so old callers get None."""
     return None
 
 
-def get_random_warm_quote(char_key: str, lang: str = "zh_TW") -> str:
-    """Gets a random companion line (COMPANION_LINE) for the member."""
-    quotes = WARM_QUOTES.get(char_key, [])
-    if not quotes:
-        quotes = WARM_QUOTES.get("chorong", [])
-    if not quotes:
-        return {
-            "zh_TW": "謝謝你們成為我青春裡最燦爛的一頁 💖",
-            "ko": "제 청춘의 가장 찬란한 페이지가 되어줘서 고마워요 💖",
-            "en": "Thank you for being the brightest page of my youth 💖",
-        }.get(lang, "謝謝你們成為我青春裡最燦爛的一頁 💖")
+def hobby_quote_rows(char_key: str) -> list[dict[str, str]]:
+    """Return tri-lingual hobby quotes as quote_catalog-compatible rows with stable IDs."""
+    info = MEMBER_INFO.get(char_key)
+    if not isinstance(info, dict):
+        return []
+    hobby_dict = info.get("hobby_quotes", {})
+    zh_list = hobby_dict.get("zh_TW", ())
+    ko_list = hobby_dict.get("ko", ())
+    en_list = hobby_dict.get("en", ())
+    rows: list[dict[str, str]] = []
+    for idx, zh in enumerate(zh_list, 1):
+        ko = ko_list[idx - 1] if idx - 1 < len(ko_list) else zh
+        en = en_list[idx - 1] if idx - 1 < len(en_list) else zh
+        rows.append({
+            "zh": zh,
+            "ko": ko,
+            "en": en,
+            "quote_id": f"hobby.{char_key}.{idx:02d}",
+            "quote_category": "COMPANION_LINE",
+        })
+    return rows
 
-    entry = random.choice(quotes)
-    lang_key = "ko" if lang == "ko" else ("en" if lang == "en" else "zh")
-    return entry.get(lang_key, entry.get("zh", ""))
+
+def member_quote_catalog(char_key: str, lang: str) -> dict[str, str]:
+    """Full collectible quote catalog for a member: warm companion lines + hobby quotes."""
+    warm = WARM_QUOTES.get(char_key)
+    rows = [*(warm if isinstance(warm, list) else ()), *hobby_quote_rows(char_key)]
+    return quote_catalog(rows, lang)
+
+
+def _pick_quote(catalog, seen=(), recent=()) -> str:
+    """Skip lines just heard and lean towards uncollected ones; old favourites still return."""
+    keys = [k for k in catalog if k not in recent] or list(catalog)
+    new = [k for k in keys if k not in seen]
+    if seen and new and random.random() < NEW_QUOTE_CHANCE:
+        keys = new
+    return random.choice(keys)
+
+
+def choose_warm_quote(char_key: str, lang: str, seen=(), recent=()) -> tuple[str, str]:
+    """Return the displayed text and its stable ID together, even for identical translations."""
+    catalog = quote_catalog(WARM_QUOTES.get(char_key), lang)
+    if catalog:
+        key = _pick_quote(catalog, seen, recent)
+        return catalog[key], key
+    fallback = quote_catalog(WARM_QUOTES.get("chorong"), lang)
+    if fallback:
+        return random.choice(list(fallback.values())), ""
+    return {
+        "zh_TW": "謝謝你們成為我青春裡最燦爛的一頁 💖",
+        "ko": "제 청춘의 가장 찬란한 페이지가 되어줘서 고마워요 💖",
+        "en": "Thank you for being the brightest page of my youth 💖",
+    }.get(lang, "謝謝你們成為我青春裡最燦爛的一頁 💖"), ""
+
+
+def get_random_warm_quote(char_key: str, lang: str = "zh_TW") -> str:
+    return choose_warm_quote(char_key, lang)[0]
 
 
 def get_random_chat_quote(char_key: str, lang: str = "zh_TW") -> tuple[str, str]:
     """Returns (badge, quote): a companion line or a hobby line, each with its own badge."""
+    badge, text, _ = choose_chat_quote(char_key, lang)
+    return badge, text
+
+
+def choose_chat_quote(char_key: str, lang: str, seen=(), recent=()) -> tuple[str, str, str]:
     badge = get_member_badge(char_key, lang)
-    companion_badge = get_companion_line_badge(lang)
-    info = MEMBER_INFO.get(char_key, MEMBER_INFO["chorong"])
+
+    def warm():
+        text, key = choose_warm_quote(char_key, lang, seen, recent)
+        return quote_badge(key, get_companion_line_badge(lang), lang), text, key
 
     # 70% companion line (COMPANION_LINE), 30% hobby line
     if random.random() < 0.70 and WARM_QUOTES.get(char_key):
-        return companion_badge, get_random_warm_quote(char_key, lang)
+        return warm()
 
-    hobby_dict = info.get("hobby_quotes", {})
-    quotes_list = hobby_dict.get(lang, hobby_dict.get("zh_TW", []))
-    if quotes_list:
-        return badge, random.choice(quotes_list)
+    # Only a few hobby lines exist: once all were just heard, use a companion line.
+    hobby_catalog = quote_catalog(hobby_quote_rows(char_key), lang)
+    if any(key not in recent for key in hobby_catalog):
+        key = _pick_quote(hobby_catalog, seen, recent)
+        return badge, hobby_catalog[key], key
 
-    return companion_badge, get_random_warm_quote(char_key, lang)
+    return warm()
 
 
 def get_sleep_quote(char_key: str, lang: str = "zh_TW") -> str:

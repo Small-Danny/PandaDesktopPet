@@ -226,9 +226,19 @@ class StateCoordinator:
             if member == self._member:
                 return
             self._member = member
-            if self._active is not None and self._active.request.priority is Priority.CAMEO:
+            self._ambient_action = None
+            # Every non-SYSTEM event was asked of the previous member: her tricks,
+            # reactions and visits must not continue on, or be collected by, the new one.
+            # SYSTEM events (reminders, birthdays) belong to the app and stay.
+            if self._pending is not None and self._pending.request.priority is not Priority.SYSTEM:
+                w, self._pending = self._pending, None
+                self._emit(EvType.CANCELLED, w.event_id, w.request, "member_changed")
+            for w in [w for w in self._queue if w.request.priority is not Priority.SYSTEM]:
+                self._queue.remove(w)
+                self._emit(EvType.CANCELLED, w.event_id, w.request, "member_changed")
+            if self._active is not None and self._active.request.priority is not Priority.SYSTEM:
                 self._end_active(EvType.CANCELLED, "member_changed")
-                self._advance()
+            self._advance()
 
     # ── time ─────────────────────────────────────────────────────────────
     def tick(self) -> None:

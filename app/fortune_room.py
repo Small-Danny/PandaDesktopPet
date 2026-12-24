@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from datetime import datetime
+import gc
 import logging
 import random
 import tkinter as tk
@@ -24,6 +25,7 @@ import threading
 from PIL import Image, ImageTk
 
 from app.bubble import _draw_round_rect
+from app.bubble_layout import iter_clusters
 from app.dome_stage import (
     WALLPAPER_SRC_SIZE,
     _spread_centers_non_overlapping,
@@ -40,15 +42,31 @@ from app.i18n import get_member_display_name, t
 from app.paths import resource_dir
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea, ui_scale
 from app.resource_store import open_resource_image, resource_exists, resource_store
+from app.sprites import SpritePreparationWorker
 
 BG_TRANSPARENT = "#ff00fe"
+# Member colours, for the name and bar beside her words on the dark card.
+GUARDIAN_ACCENTS = {
+    "chorong": "#f5b4bc", "bomi": "#ffa576", "eunji": "#90cbe9", "namjoo": "#bface0", "hayoung": "#fede83",
+}
 log = logging.getLogger(__name__)
 _THEATER_PIL = OrderedDict()
 _THEATER_LOCK = threading.RLock()
 _THEATER_LIMIT = 32 * 1024 * 1024
 
 
-def _scaled_theater_frames(root: Path, width: int, height: int) -> tuple[Image.Image, ...]:
+def theater_cache_bytes() -> int:
+    with _THEATER_LOCK:
+        return sum(k[1] * k[2] * 4 * len(v) for k, v in _THEATER_PIL.items())
+
+
+def clear_theater_cache() -> None:
+    with _THEATER_LOCK:
+        _THEATER_PIL.clear()
+
+
+def _scaled_theater_frames(root: Path, width: int, height: int,
+                           yield_fn: Callable[[], None] | None = None) -> tuple[Image.Image, ...]:
     # Resolve the store once and pass relative keys: the cache key is computed on
     # the Tk thread every time the dialog opens, so per-frame resource_exists /
     # resource_stat_signature (each re-resolving the store and path) made a hit cost
@@ -69,6 +87,8 @@ def _scaled_theater_frames(root: Path, width: int, height: int) -> tuple[Image.I
             return _THEATER_PIL[key]
     pictures = []
     for rel in keys:
+        if yield_fn is not None:
+            yield_fn()     # raises when the dialog was closed meanwhile
         try:
             with open_resource_image(rel, root=root) as source:
                 rgb = source.convert("RGB")
@@ -83,7 +103,7 @@ def _scaled_theater_frames(root: Path, width: int, height: int) -> tuple[Image.I
     if frames and size <= _THEATER_LIMIT:
         with _THEATER_LOCK:
             _THEATER_PIL[key] = frames
-            while sum(k[1] * k[2] * 4 * len(v) for k, v in _THEATER_PIL.items()) > _THEATER_LIMIT:
+            while theater_cache_bytes() > _THEATER_LIMIT:
                 _THEATER_PIL.popitem(last=False)
     return frames
 
@@ -96,6 +116,27 @@ FORTUNE_LEFT_MEMBERS: tuple[str, ...] = ("chorong", "bomi", "eunji")
 FORTUNE_RIGHT_FLANK_MEMBERS: tuple[str, ...] = ("namjoo", "hayoung")
 FORTUNE_THEATER_FRAME_MS = 95
 FORTUNE_THEATER_FRAME_COUNT = 24
+THEATER_POLL_MS = 15
+WORKER_JOIN_TIMEOUT_S = 2.0
+
+
+def prepare_theater(root: Path, width: int, height: int, yield_fn=None) -> tuple[Image.Image, ...]:
+    """Worker job (PIL only, never Tk): the theater frames, or the still wallpaper."""
+    try:
+        frames = _scaled_theater_frames(root, width, height, yield_fn)
+    except (OSError, ValueError):
+        log.warning("Fortune theater is unavailable", exc_info=True)
+        frames = ()
+    if frames:
+        return frames
+    bg_rel = root / "work/standby_backgrounds/bg_standby_eunji_fortune_room.jpg"
+    try:
+        if resource_exists(bg_rel, root=root):
+            with open_resource_image(bg_rel, root=root) as im:
+                return (im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS),)
+    except (OSError, ValueError):
+        log.warning("Fortune theater fallback is unavailable", exc_info=True)
+    return ()
 
 
 _CARD_UI_TEXT = {
@@ -250,6 +291,39 @@ def _font_family(lang: str) -> str:
     return "Microsoft JhengHei"
 
 
+def _reading_lines(text: str, measure: Callable[[str], int], width: int) -> list[str]:
+    """Balance short paragraphs at word or Han boundaries, keeping punctuation attached."""
+    from bisect import bisect_right
+    from functools import cache
+    from math import ceil
+
+    measure = cache(measure)
+    lines = []
+    while (total := measure(text)) > width:
+        cells = list(iter_clusters(text))
+        if len(cells) < 2:
+            break
+        breaks = [i for i, (a, b) in enumerate(zip(cells, cells[1:]), 1)
+                  if (a.isspace() or "\u3400" <= a[0] <= "\u9fff" or "\u3400" <= b[0] <= "\u9fff")
+                  and b[0] not in "，。！？、：；～」』）” " and a[0] not in "「『（“"]
+        if not breaks or measure("".join(cells[:breaks[0]]).rstrip()) > width:
+            breaks = list(range(1, len(cells)))
+        # Aim for equal lengths, leaving enough room for the remaining lines.
+        count = ceil(total / width)
+        target = total / count
+
+        def prefix(i):
+            return measure("".join(cells[:i]).rstrip())
+
+        pos = bisect_right(breaks, target, key=prefix)
+        choices = [i for i in breaks[max(0, pos - 2):pos + 3] if prefix(i) <= width]
+        cut = min(choices, key=lambda i: (measure("".join(cells[i:]).lstrip()) > width * (count - 1),
+                                          abs(prefix(i) - target)), default=1)
+        lines.append("".join(cells[:cut]).rstrip())
+        text = "".join(cells[cut:]).lstrip()
+    return [*lines, text]
+
+
 class FortuneRoomDialog:
     """Animated mystic Tarot Fortune Room popup with interactive card draw."""
 
@@ -295,6 +369,7 @@ class FortuneRoomDialog:
         self._reduced_motion = reduced_motion
         self._upload_id = None
         self._load_generation = 0
+        self._worker: SpritePreparationWorker | None = None
         self._loading = True
         self._frame_source = ()
         self._focus_slot = 0
@@ -435,26 +510,48 @@ class FortuneRoomDialog:
             ang = math.radians(-90 + i * 36)
             rad = outer_r if i % 2 == 0 else inner_r
             pts.extend((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
-        self.canvas.create_polygon(*pts, fill=fill, outline=outline, width=1, tags=(self._reveal_group_tag,))
+        self.canvas.create_polygon(*pts, fill=fill, outline=outline, width=self._s(0.7),
+                                   tags=(self._reveal_group_tag, "card_meta", "card_stars"))
 
     def _load_frames(self, generation: int) -> None:
+        """Decoding takes 250-300 ms cold: a worker does it, Tk only uploads the result."""
         self._upload_id = None
         if self._closed or generation != self._load_generation:
             return
-        try:
-            self._frame_source = _scaled_theater_frames(self.res_root, self._media_w, self._media_h)
-        except (OSError, ValueError):
-            log.warning("Fortune theater is unavailable", exc_info=True)
-        if not self._frame_source:
-            bg_rel = self.res_root / "work/standby_backgrounds/bg_standby_eunji_fortune_room.jpg"
-            try:
-                if resource_exists(bg_rel, root=self.res_root):
-                    with open_resource_image(bg_rel, root=self.res_root) as im:
-                        self._frame_source = (im.convert("RGB").resize(
-                            (self._media_w, self._media_h), Image.Resampling.LANCZOS),)
-            except (OSError, ValueError):
-                log.warning("Fortune theater fallback is unavailable", exc_info=True)
+        self._worker = SpritePreparationWorker()
+        self._worker.submit(("theater", generation), prepare_theater,
+                            (self.res_root, self._media_w, self._media_h))
+        self._upload_id = self.win.after(THEATER_POLL_MS, self._poll_frames, generation)
+
+    def _poll_frames(self, generation: int) -> None:
+        self._upload_id = None
+        if self._closed or generation != self._load_generation:
+            return
+        result = self._worker.take()
+        if result is None:
+            self._upload_id = self.win.after(THEATER_POLL_MS, self._poll_frames, generation)
+            return
+        worker, self._worker = self._worker, None
+        worker.request_shutdown()      # its one job is done; the thread returns by itself
+        self._frame_source = result[1] or ()
         self._upload_frames(generation)
+
+    def _stop_worker(self) -> None:
+        """End the thread; a running decode stops after its current frame.
+
+        If the worker's GC frees a Tk image, that call waits for the Tk thread, which would
+        be waiting here: a deadlock. So collect such garbage first, and never wait forever.
+        """
+        worker, self._worker = self._worker, None
+        if worker is None:
+            return
+        worker.request_shutdown()
+        gc.collect()
+        thread = worker._thread
+        if thread is not None:
+            thread.join(WORKER_JOIN_TIMEOUT_S)
+            if thread.is_alive():
+                log.warning("Fortune theater worker is still finishing")
 
     def _upload_frames(self, generation: int) -> None:
         self._upload_id = None
@@ -484,10 +581,6 @@ class FortuneRoomDialog:
         w, h = self.w, self.h
         fam = _font_family(self.lang)
         f_title = (fam, self._font_px(11), "bold")
-        f_badge = (fam, self._font_px(9), "bold")
-        f_card = (fam, self._font_px(12), "bold")
-        f_body = (fam, self._font_px(10))
-        f_sub = (fam, self._font_px(9), "bold")
         f_btn = (fam, self._font_px(9), "bold")
 
         # Outer mystic deep violet card + sky-blue rim
@@ -549,7 +642,6 @@ class FortuneRoomDialog:
             r=self._s(14), fill="#21163e", outline="#6d28d9", width=1.5,
         )
         self._reveal_group_tag = "reveal_panel"
-        self._f_fonts = (f_badge, f_card, f_body, f_sub)
         self._reveal_bounds = (self._s(20), py0, w - self._s(20), py1)
         self._draw_reveal_contents()
 
@@ -590,69 +682,113 @@ class FortuneRoomDialog:
         self.canvas.itemconfigure(self._reveal_outline, outline=EGG_GOLD if egg else "#6d28d9")
         x0, y0, x1, y1 = self._reveal_bounds
         cx = (x0 + x1) // 2
-        pad_w = (x1 - x0) - self._s(32)
-        f_badge, f_card, f_body, f_sub = self._f_fonts
         if not self._revealed:
             self.canvas.create_text(
                 cx, (y0 + y1) // 2, text=self.tx["drawing"], fill="#ddd6fe",
-                font=f_body, width=pad_w, justify="center", tags=(self._reveal_group_tag,),
+                font=(_font_family(self.lang), self._font_px(10)), width=x1 - x0 - self._s(32),
+                justify="center", tags=(self._reveal_group_tag,),
             )
             return
         card = self.current_card
-        cursor_y = y0 + self._s(7)
-
-        def row(text, font, fill, tag, gap=3):
-            nonlocal cursor_y
-            item = self.canvas.create_text(cx, cursor_y, text=text, font=font, fill=fill,
-                                           anchor="n", width=pad_w, justify="center",
-                                           tags=(self._reveal_group_tag, tag))
-            cursor_y = self.canvas.bbox(item)[3] + self._s(gap)
-
-        row(self.tx["daily" if self._daily else "random"], f_sub, "#c4b5fd", "mode_chip")
-        badge_item = self.canvas.create_text(
-            cx, cursor_y, anchor="n", text=card.badge[self.lang], fill=card.accent,
-            font=f_badge, tags=(self._reveal_group_tag, "card_badge"),
-        )
-        badge_box = self.canvas.bbox(badge_item)
-        star_y = (badge_box[1] + badge_box[3]) / 2
-        star_r = max(3.5, self._draw_scale * 5.0)
-        star_step = max(9.0, self._draw_scale * 12.0)
-        n_stars = len(card.stars)
-        stars_span = star_r * 2.0 + max(0, n_stars - 1) * star_step
-        badge_w = (badge_box[2] - badge_box[0]) if badge_box else 0
-        gap_s = self._s(10)
-        group_w = badge_w + gap_s + stars_span
-        group_x0 = cx - group_w / 2.0
-        self.canvas.move(badge_item, (group_x0 + badge_w / 2.0) - cx, 0)
-        filled = card.stars.count("★")
-        star_start_x = group_x0 + badge_w + gap_s + star_r
-        for s_idx in range(n_stars):
-            is_lit = s_idx < filled
-            self._draw_star_polygon(
-                star_start_x + s_idx * star_step,
-                star_y,
-                star_r,
-                fill=card.accent if is_lit else "#3b2c63",
-                outline=card.accent if is_lit else "#6d28d9",
-            )
-        cursor_y = badge_box[3] + self._s(3)
-        row(card.title[self.lang], f_card, "#f8fafc", "card_title")
-        row(card.message[self.lang], f_body, "#e2e8f0", "card_message")
-        row(card.lucky[self.lang], f_sub, "#93c5fd", "card_lucky")
         guardian = self.reading.guardian_id
         persona_egg = guardian == "chorong" and self._egg_shown and not self._daily
         label = CHORONG_EGG_TAG if persona_egg else GUARDIAN_TAGS_FINAL[guardian]
         lines = CHORONG_EGG_LINES if persona_egg else GUARDIAN_LINES_FINAL[guardian]
-        row(f"{get_member_display_name(guardian, self.lang)} · {label[self.lang]}",
-            f_sub, "#fde68a" if persona_egg else "#ddd6fe", "guardian_row")
-        guardian_line = (
-            CHORONG_EGG_UNLOCK if egg and self._egg_unlock else lines[self.reading.line_id % len(lines)]
-        )
-        row(guardian_line[self.lang], f_sub, "#e2e8f0", "guardian_row")
+        guardian_line = CHORONG_EGG_UNLOCK if egg and self._egg_unlock else lines[self.reading.line_id % len(lines)]
+        speaker = f"{get_member_display_name(guardian, self.lang)} · {label[self.lang]}"
+        hints = [("card_lucky", card.lucky[self.lang], "#93c5fd")]
         food = FOODS.get(self.reading.food_id)
         if food:
-            row(t("fortune_lucky_food", self.lang, food=get_food_name(food, self.lang)),
-                f_sub, "#a7f3d0", "food_row")
+            hints.append(("food_row", t("fortune_lucky_food", self.lang, food=get_food_name(food, self.lang)),
+                          "#8de8d0"))
+
+        # Measure in actual Canvas pixels. On a compact work area the dialog
+        # has already been fitted, so no second DPI or Canvas.scale pass.
+        c, s = self.canvas, self._s
+        group = self._reveal_group_tag
+        family = _font_family(self.lang)
+        inner = x1 - x0 - 2 * s(16)
+        stars = tuple(iter_clusters(card.stars))
+        mode = self.tx["daily" if self._daily else "random"]
+        blocks = ("card_meta", "card_title", "card_message", "guardian_row", "card_hints")
+
+        def text_block(x, y, text, size, color, tags, *, bold=False, wrap=0, anchor="n"):
+            font = (family, -max(8, s(size * factor)), "bold" if bold else "normal")
+
+            def measure(value):
+                return int(c.tk.call("font", "measure", font, "-displayof", c, value))
+
+            rows = _reading_lines(text, measure, wrap - 4) if wrap else [text]
+            for row in rows:
+                item = c.create_text(x, y, anchor=anchor, text=row, font=font, fill=color, tags=(group, *tags))
+                bottom = c.bbox(item)[3]
+                y = bottom + s(2)
+            return bottom
+
+        # Draw each block at a local origin. Only reduce type for combinations
+        # whose measured rows would otherwise crowd the panel.
+        for factor in (1.0, .94, .88, .82, .76):
+            if factor < 1:
+                c.delete(group)
+            bottom = text_block(0, s(3), mode, 11, "#efe7ff", ("card_meta", "mode_chip"), bold=True)
+            left, _, right, _ = c.bbox("mode_chip")
+            height = bottom + s(3)
+            mid = height // 2
+            chip = dict(fill="#50377e", outline="", tags=(group, "card_meta", "mode_chip_bg"))
+            c.create_rectangle(left, 0, right, height, **chip)
+            for x in (left, right):
+                c.create_oval(x - mid, 0, x + mid, height, **chip)
+            c.tag_lower("mode_chip_bg", "mode_chip")
+            text_block(right + s(24), mid, card.badge[self.lang], 13, card.accent,
+                       ("card_meta", "card_badge"), bold=True, anchor="w")
+            start = c.bbox("card_badge")[2] + s(19)
+            for index, star in enumerate(stars):
+                self._draw_star_polygon(start + index * s(15), mid, s(5.5),
+                                        fill=card.accent if star.startswith("★") else "#332452",
+                                        outline=card.accent)
+            left, _, right, _ = c.bbox("card_meta")
+            c.move("card_meta", cx - (left + right) // 2, 0)
+
+            text_block(cx, 0, card.title[self.lang], 22, "#fffbff", ("card_title",), bold=True)
+            text_block(cx, 0, card.message[self.lang], 15, "#e6e2f7", ("card_message",), wrap=inner - s(10))
+
+            # The guardian speaks in a separate inset with her own colour.
+            gx = x0 + s(16)
+            accent = EGG_GOLD if persona_egg else GUARDIAN_ACCENTS[guardian]
+            bottom = text_block(gx + s(17), s(6), speaker, 12, accent, ("guardian_row", "guardian_name"),
+                                bold=True, anchor="nw")
+            bottom = text_block(gx + s(17), bottom + s(2), guardian_line[self.lang], 14, "#fff4f9",
+                                ("guardian_row", "guardian_quote"), wrap=inner - s(32), anchor="nw")
+            panel = _draw_round_rect(c, gx, 0, x1 - s(16), bottom + s(6), r=s(10), fill="#33234f",
+                                     outline="", tags=(group, "guardian_row"))
+            c.tag_lower(panel, "guardian_name")
+            c.create_line(gx + s(6), s(8), gx + s(6), bottom - s(2), width=s(2), capstyle="round",
+                          fill=accent, tags=(group, "guardian_row", "guardian_bar"))
+
+            col = inner // len(hints)
+            for i, (tag, hint, color) in enumerate(hints):
+                key, sep, value = hint.replace("：", ":", 1).partition(":")
+                x = gx + col * i + col // 2
+                top = 0
+                if sep:
+                    top = text_block(x, 0, key, 11, color, ("card_hints", tag, tag + "_label"), bold=True) + s(2)
+                text_block(x, top, value.strip() if sep else hint, 13, "#f4eeff",
+                           ("card_hints", tag, tag + "_value"), bold=True, wrap=col - s(18))
+            if len(hints) == 2:
+                c.create_line(cx, s(2), cx, c.bbox("card_hints")[3] - s(2), fill="#574374",
+                              width=s(1), tags=(group, "card_hints"))
+
+            boxes = [c.bbox(tag) for tag in blocks]
+            free = y1 - y0 - sum(b - top for _, top, _, b in boxes)
+            if free >= s(30) and all(x0 + s(8) <= left and right <= x1 - s(8) for left, _, right, _ in boxes):
+                break
+
+        # Larger gaps at the two edges and between sections than under the title.
+        cursor = y0
+        for tag, (_, top, _, bottom), weight in zip(blocks, boxes, (1.2, .8, .6, 1.1, 1.1)):
+            cursor += free * weight / 6
+            c.move(tag, 0, round(cursor) - top)
+            cursor += bottom - top
 
     def _start_playback(self) -> None:
         self._cancel_playback()
@@ -856,6 +992,7 @@ class FortuneRoomDialog:
             except tk.TclError:
                 pass
             self._upload_id = None
+        self._stop_worker()
         self._frame_source = ()
         self._photos.clear()
         try:

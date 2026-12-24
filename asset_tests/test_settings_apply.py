@@ -167,7 +167,7 @@ class SedentaryTextTest(unittest.TestCase):
         pet = types.SimpleNamespace(
             settings={"sedentary_message": message} if message is not None else {}, lang="zh_TW",
             trigger_cheer=lambda **kw: None, get_active_name=lambda: "初瓏",
-            _toast=lambda msg, **kw: shown.append(msg),
+            char_key="chorong", _toast=lambda msg, **kw: shown.append(msg),
         )
         PandaPet.sedentary_alert(pet, priority=Priority.USER)
         return shown[0]

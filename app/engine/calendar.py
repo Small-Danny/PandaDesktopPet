@@ -21,6 +21,7 @@ from app.engine.contracts import (
     Priority,
     SystemClock,
 )
+from app.i18n import get_default_nickname, is_default_nickname
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Birthday & Holiday Metadata
@@ -537,13 +538,18 @@ class CalendarScheduler:
                     "祝親愛的 {nickname} 生日快樂！🎂 謝謝你一直以來的陪伴，今天你是全世界最棒的主角～",
                 ),
             )
-            speech = template.format(nickname=self.user_nickname)
+            display_nickname = (
+                get_default_nickname(lang)
+                if is_default_nickname(self.user_nickname)
+                else self.user_nickname
+            )
+            speech = template.format(nickname=display_nickname)
             title_map = {
-                "zh_TW": f"🎉 祝 {self.user_nickname} 生日快樂！",
-                "ko": f"🎉 {self.user_nickname}님 생일을 축하해요!",
-                "en": f"🎉 Happy Birthday, {self.user_nickname}!",
+                "zh_TW": f"🎉 祝 {display_nickname} 生日快樂！",
+                "ko": f"🎉 {display_nickname}님 생일을 축하해요!",
+                "en": f"🎉 Happy Birthday, {display_nickname}!",
             }
-            title = title_map.get(lang, f"🎉 祝 {self.user_nickname} 生日快樂！")
+            title = title_map.get(lang, f"🎉 祝 {display_nickname} 生日快樂！")
 
             return EventRequest(
                 kind="calendar.birthday.user",

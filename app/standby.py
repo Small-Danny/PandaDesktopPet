@@ -266,6 +266,15 @@ SCENE_TICK_MS = 100      # 10 fps for flicker / snow / embers
 WALLPAPER_SRC = (2752, 1536)
 # A costume stage: at every stop all five are in costume, the dancers dance and the rest hold the pose.
 COSTUME_SCENES = {"bg_standby_musical_theater": "musical_pose"}
+# Ensemble stages where all five perform the shared scene move together (bypassing MAX_PAUSE_PERFORMERS).
+ENSEMBLE_SCENES: frozenset[str] = frozenset({"concert_stage_audience"})
+# Scenic backdrops that prefer multi-frame animations over 1-frame static stills when available.
+PREFER_ANIMATED_SCENES: frozenset[str] = frozenset({
+    "bg_standby_autumn_cafe",
+    "bg_standby_moonlight_terrace",
+    "bg_standby_spring_picnic",
+    "bg_standby_summer_beach",
+})
 # Christmas (the cabin, or any scene in December) works the same way with the Christmas outfit.
 CHRISTMAS_COSTUME = "festival_christmas"
 # ...or, all five together, unwrapping presents or with scarves and hot cocoa (drawn 2026-11-10).
@@ -306,6 +315,14 @@ ACTION_LOAD_DELAY_MS = 60        # the parade is on screen before the standby ac
 ACTION_LOAD_STEP_MS = 15         # one action per step keeps the parade moving meanwhile
 PREPARED_CACHE_BYTES = 64 * 1024 * 1024
 STANDBY_ACTION_BYTES = 64 * 1024 * 1024
+STANDBY_ACTION_MAX_BYTES = 256 * 1024 * 1024
+
+
+def standby_action_budget(display_px: int) -> int:
+    """Retained standby action budget scaled with pixel area, capped to avoid runaway RAM."""
+    px = max(1, int(display_px))
+    scaled = int(STANDBY_ACTION_BYTES * (px / SPRITE_PX) ** 2)
+    return max(STANDBY_ACTION_BYTES, min(STANDBY_ACTION_MAX_BYTES, scaled))
 
 
 class _PreparedImageCache:
@@ -568,6 +585,11 @@ def _fitted_wallpaper(path: Path, width: int, height: int, *, base_root: Path | 
             _, evicted = _FITTED_WALLPAPERS.popitem(last=False)
             total_bytes -= _image_byte_size(evicted)
     return image
+
+
+def fitted_wallpaper_bytes() -> int:
+    with _FITTED_WALLPAPER_LOCK:
+        return sum(_image_byte_size(im) for im in _FITTED_WALLPAPERS.values())
 
 
 def trim_fitted_wallpapers(keep: int = 1) -> int:
@@ -844,16 +866,51 @@ def _wanted_actions_for(library: SpriteLibrary, member: str, scene: str | None,
     registry = getattr(library, "registry", None)
     if registry is None:
         return []
-    extras = list(SCENE_ACTIONS.get(scene, {}).get(member, ()))
-    if scene in STAGE_SCENES:
+    scene_name = scene or ""
+    extras = list(SCENE_ACTIONS.get(scene_name, {}).get(member, ()))
+    if scene_name in STAGE_SCENES:
         return extras  # stage playback never needs all the unrelated parade pauses
-    names = list(extras)
-    for extra in registry.actions(member, tag=STANDBY_ACTION_TAG):
-        if extra not in names:
-            names.append(extra)
+    contexts = standby_contexts(scene_name, today)
+    christmas = "christmas" in contexts
+    # Dedicated costume/ensemble stages only play their own choreography (plus Christmas sets in season;
+    # ensemble stages like concert_stage_audience also include today's festival costume on festival days).
+    if scene_name in COSTUME_SCENES:
+        if christmas:
+            return list(dict.fromkeys([*CHRISTMAS_SETS, *extras]))
+        return extras
+    if scene_name in ENSEMBLE_SCENES:
+        out = list(dict.fromkeys([*CHRISTMAS_SETS, *extras])) if christmas else list(extras)
+        fest = festival_on(today)
+        if fest is not None and fest.action not in out:
+            spec = registry.resolve(member, fest.action)
+            if spec is not None and spec.action == fest.action and action_allowed(spec.tags, contexts):
+                out.append(fest.action)
+        return out
+    names: list[str] = []
+    if christmas:
+        for act in CHRISTMAS_SETS:
+            spec = registry.resolve(member, act)
+            if spec is not None and spec.action == act and action_allowed(spec.tags, contexts):
+                names.append(act)
+    for act in extras:
+        if act in names:
+            continue
+        spec = registry.resolve(member, act)
+        if spec is not None and spec.action == act and action_allowed(spec.tags, contexts):
+            names.append(act)
     fest = festival_on(today)
     if fest is not None and fest.action not in names:
-        names.append(fest.action)
+        spec = registry.resolve(member, fest.action)
+        if spec is not None and spec.action == fest.action and action_allowed(spec.tags, contexts):
+            names.append(fest.action)
+    for extra in registry.actions(member, tag=STANDBY_ACTION_TAG):
+        if extra in names:
+            continue
+        spec = registry.resolve(member, extra)
+        if (spec is not None and spec.action == extra
+                and action_allowed(spec.tags, contexts)
+                and scene_fits(extra, spec.tags, member, scene_name)):
+            names.append(extra)
     return names
 
 
@@ -1864,8 +1921,11 @@ class PandaStandbyOverlay:
             if result is not None:
                 spec, prepared = result
                 retained = sum(im.width * im.height * 8 for im in prepared[0])
-                if self._retained_scene_bytes + retained <= STANDBY_ACTION_BYTES:
-                    panda["actions"][name] = self._action_entry(library, spec, prepared)
+                budget = standby_action_budget(library.display_px)
+                if self._retained_scene_bytes + retained <= budget:
+                    entry = self._action_entry(library, spec, prepared)
+                    entry["_retained_bytes"] = retained
+                    panda["actions"][name] = entry
                     self._retained_scene_bytes += retained
             if name not in panda["actions"]:
                 self._unloadable[member].add(name)
@@ -1907,6 +1967,12 @@ class PandaStandbyOverlay:
         fest_action = fest.action if fest is not None else None
         if fest_action and not christmas and not costume and getattr(self, "_submit_sprite", None) is None:
             self._load_festival_action(fest_action)
+        ensemble = self.scene in ENSEMBLE_SCENES and not christmas and not costume and not (
+            fest_action and any(
+                fest_action in p.get("actions", {})
+                and action_allowed(p["actions"][fest_action]["tags"], contexts)
+                for p in self.pandas)
+        )
         if christmas:   # in its season all five stop in the same Christmas set (cheering is the everyday one)
             shared = [s for s in CHRISTMAS_SETS if all(s in names for names in options.values())]
             costume = self.rng.choice(shared) if shared else CHRISTMAS_COSTUME
@@ -1923,12 +1989,33 @@ class PandaStandbyOverlay:
             pool = SCENE_ACTIONS.get(self.scene, {})
             options = {key: [a for a in names if a in pool.get(key, ()) and a != costume]
                        for key, names in options.items()}
+        elif ensemble:
+            pool = SCENE_ACTIONS.get(self.scene, {})
+            options = {key: [a for a in names if a in pool.get(key, ())]
+                       for key, names in options.items()}
         else:
             options = self._lean_on_scene(options)
-        if costume and not christmas:
-            # A costume stage is a show: every member with a dance dances (all five were
-            # drawn); the pose is only for a member without one.
-            self.pause_plan = {key: self.rng.choice(names) if names else None for key, names in options.items()}
+        if (costume and not christmas) or ensemble:
+            # A costume/ensemble stage (e.g. royal musical, concert audience) is a synchronized
+            # group show: pick ONE shared choreography for all five so everyone starts on frame 0
+            # together (prefer looping moves over finishing hold-end poses).
+            pool = SCENE_ACTIONS.get(self.scene, {})
+            ordered_candidates: list[str] = []
+            for key in options:
+                for act in pool.get(key, ()):
+                    if act != costume and act not in ordered_candidates:
+                        ordered_candidates.append(act)
+            shared = [a for a in ordered_candidates if options and all(a in names for names in options.values())]
+            if shared:
+                looping = [a for a in shared if a not in PAUSE_HOLD_END]
+                hold_only = [a for a in shared if a in PAUSE_HOLD_END]
+                if looping and hold_only:
+                    chosen = self.rng.choice(hold_only) if self.rng.random() < 0.20 else self.rng.choice(looping)
+                else:
+                    chosen = self.rng.choice(looping or shared)
+                self.pause_plan = {key: chosen for key in options}
+            else:
+                self.pause_plan = {key: self.rng.choice(names) if names else None for key, names in options.items()}
         else:
             self.pause_plan = pick_pause_actions(options, self.rng)
             if not christmas:
@@ -1950,10 +2037,21 @@ class PandaStandbyOverlay:
     def _lean_on_scene(self, options: dict[str, list[str]]) -> dict[str, list[str]]:
         """Mostly what fits this place; signature moves keep their share."""
         pool = SCENE_ACTIONS.get(self.scene, {})
+        prefer_animated = self.scene in PREFER_ANIMATED_SCENES
+        action_maps = {p["key"]: p.get("actions", {}) for p in self.pandas} if prefer_animated else {}
+
+        def _prefer_multi(member: str, candidates: list[str]) -> list[str]:
+            if not prefer_animated or not candidates:
+                return candidates
+            actions = action_maps.get(member, {})
+            animated = [a for a in candidates if len(actions.get(a, {}).get("frames", ())) > 1]
+            return animated or candidates
+
         leaned = {}
         for member, names in options.items():
-            local = [a for a in names if a in pool.get(member, ())]
-            leaned[member] = local if local and self.rng.random() < SCENE_ACTION_SHARE else names
+            local = _prefer_multi(member, [a for a in names if a in pool.get(member, ())])
+            fallback = _prefer_multi(member, names)
+            leaned[member] = local if local and self.rng.random() < SCENE_ACTION_SHARE else fallback
         return leaned
 
     def _limit_performers(self) -> None:
@@ -1982,12 +2080,43 @@ class PandaStandbyOverlay:
         seq = panda["cheer"]
         return seq[(self.p_frame_idx // 2 + i) % len(seq)], 0, 0
 
+    def _prune_stale_day_actions(self) -> int:
+        """Drop actions no longer wanted on the new day (except any currently playing) and refund budget."""
+        library = getattr(self, "_library", None)
+        if library is None:
+            return 0
+        playing_map = getattr(self, "pause_plan", {}) if getattr(self, "p_cheer_ticks", 0) > 0 else {}
+        released = 0
+        for panda in getattr(self, "pandas", ()):
+            member = panda["key"]
+            wanted = set(self._wanted_actions(library, member))
+            playing = playing_map.get(member)
+            actions = panda.get("actions")
+            if not isinstance(actions, dict):
+                continue
+            for act in [a for a in actions if a not in wanted and a != playing]:
+                info = actions.pop(act)
+                charged = info.get("_retained_bytes")
+                if not isinstance(charged, int):
+                    frames = info.get("frames")
+                    pil_frames = getattr(frames, "pil", None) or ()
+                    charged = sum(im.width * im.height * 8 for im in pil_frames)
+                released += charged
+        if released:
+            self._retained_scene_bytes = max(0, getattr(self, "_retained_scene_bytes", 0) - released)
+        return released
+
     def update_clock(self) -> None:
         if not self.running:
             return
         now = datetime.datetime.now()
         if not getattr(self, "_today_fixed", False):
-            self.today = now.date()
+            prev_today = getattr(self, "today", None)
+            new_today = now.date()
+            self.today = new_today
+            if prev_today is not None and new_today != prev_today:
+                self._prune_stale_day_actions()
+                self._load_scene_actions()
         time_str = now.strftime("%H:%M:%S")
         date_str = format_long_date(now.year, now.month, now.day, now.weekday(), self.lang)
 

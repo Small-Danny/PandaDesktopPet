@@ -112,4 +112,6 @@ def test_pet_lifecycle():
         pet.close()
 
 if __name__ == "__main__":
+    from tests.plain_day import plain_day
+    plain_day().start()
     test_pet_lifecycle()

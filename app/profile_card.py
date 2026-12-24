@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import re
 import tkinter as tk
+from functools import partial
 from pathlib import Path
 from typing import Callable, Optional
 from PIL import Image, ImageTk
@@ -50,7 +51,7 @@ MEMBERS = ("chorong", "bomi", "eunji", "namjoo", "hayoung")
 MEMBER_PROFILES = {
     "chorong": {
         "names": {"zh_TW": "朴初瓏", "ko": "박초롱", "en": "Park Cho-Rong"},
-        "full_title": {"zh_TW": "朴初瓏 Park Cho-Rong", "ko": "박초롱 Park Cho-Rong", "en": "Park Cho-Rong 朴初瓏"},
+        "full_title": {"zh_TW": "朴初瓏 Park Cho-Rong", "ko": "박초롱 Park Cho-Rong", "en": "Park Cho-Rong"},
         "birthday": "1991.03.03",
         "astro": {"zh_TW": "雙魚座 ♓ ｜ O型", "ko": "물고기자리 ♓ ｜ O형", "en": "Pisces ♓ ｜ Type O"},
         "symbol": {"zh_TW": "🐱 溫柔貓咪 ‧ 🌸 柔和櫻粉", "ko": "🐱 온화한 고양이 ‧ 🌸 베이비 핑크", "en": "🐱 Gentle Cat ‧ 🌸 Baby Pink"},
@@ -88,7 +89,7 @@ MEMBER_PROFILES = {
     },
     "bomi": {
         "names": {"zh_TW": "尹普美", "ko": "윤보미", "en": "Yoon Bo-Mi"},
-        "full_title": {"zh_TW": "尹普美 Yoon Bo-Mi", "ko": "윤보미 Yoon Bo-Mi", "en": "Yoon Bo-Mi 尹普美"},
+        "full_title": {"zh_TW": "尹普美 Yoon Bo-Mi", "ko": "윤보미 Yoon Bo-Mi", "en": "Yoon Bo-Mi"},
         "birthday": "1993.08.13",
         "astro": {"zh_TW": "獅子座 ♌ ｜ O型", "ko": "사자자리 ♌ ｜ O형", "en": "Leo ♌ ｜ Type O"},
         "symbol": {"zh_TW": "🐶 活潑小獵犬 ‧ 🍊 珊瑚蜜橘", "ko": "🐶 활발한 비글 ‧ 🍊 코랄 오렌지", "en": "🐶 Lively Beagle ‧ 🍊 Coral Orange"},
@@ -126,7 +127,7 @@ MEMBER_PROFILES = {
     },
     "eunji": {
         "names": {"zh_TW": "鄭恩地", "ko": "정은지", "en": "Jeong Eun-Ji"},
-        "full_title": {"zh_TW": "鄭恩地 Jeong Eun-Ji", "ko": "정은지 Jeong Eun-Ji", "en": "Jeong Eun-Ji 鄭恩地"},
+        "full_title": {"zh_TW": "鄭恩地 Jeong Eun-Ji", "ko": "정은지 Jeong Eun-Ji", "en": "Jeong Eun-Ji"},
         "birthday": "1993.08.18",
         "astro": {"zh_TW": "獅子座 ♌ ｜ B型", "ko": "사자자리 ♌ ｜ B형", "en": "Leo ♌ ｜ Type B"},
         "symbol": {"zh_TW": "🎤 靈魂百靈鳥 ‧ 🌊 晴空湛藍", "ko": "🎤 소울 꾀꼬리 ‧ 🌊 스카이 블루", "en": "🎤 Soul Lark ‧ 🌊 Sky Blue"},
@@ -164,7 +165,7 @@ MEMBER_PROFILES = {
     },
     "namjoo": {
         "names": {"zh_TW": "金南珠", "ko": "김남주", "en": "Kim Nam-Joo"},
-        "full_title": {"zh_TW": "金南珠 Kim Nam-Joo", "ko": "김남주 Kim Nam-Joo", "en": "Kim Nam-Joo 金南珠"},
+        "full_title": {"zh_TW": "金南珠 Kim Nam-Joo", "ko": "김남주 Kim Nam-Joo", "en": "Kim Nam-Joo"},
         "birthday": "1995.04.15",
         "astro": {"zh_TW": "牡羊座 ♈ ｜ B型", "ko": "양자리 ♈ ｜ B형", "en": "Aries ♈ ｜ Type B"},
         "symbol": {"zh_TW": "☀ 活力小太陽 ‧ 🍇 丁香紫", "ko": "☀ 인간 비타민 ‧ 🍇 라벤더 퍼플", "en": "☀ Vitamin Sunshine ‧ 🍇 Lavender Purple"},
@@ -202,7 +203,7 @@ MEMBER_PROFILES = {
     },
     "hayoung": {
         "names": {"zh_TW": "吳夏榮", "ko": "오하영", "en": "Oh Ha-Young"},
-        "full_title": {"zh_TW": "吳夏榮 Oh Ha-Young", "ko": "오하영 Oh Ha-Young", "en": "Oh Ha-Young 吳夏榮"},
+        "full_title": {"zh_TW": "吳夏榮 Oh Ha-Young", "ko": "오하영 Oh Ha-Young", "en": "Oh Ha-Young"},
         "birthday": "1996.07.19",
         "astro": {"zh_TW": "巨蟹座 ♋ ｜ B型", "ko": "게자리 ♋ ｜ B형", "en": "Cancer ♋ ｜ Type B"},
         "symbol": {"zh_TW": "🎮 電競少女 ‧ 🍯 檸檬奶黃", "ko": "🎮 게임 여신 ‧ 🍯 레몬 옐로우", "en": "🎮 Elite Gamer ‧ 🍯 Lemon Yellow"},
@@ -302,6 +303,9 @@ def _fit_font_size(
     return (fam, min_pt, "bold")
 
 
+WINDOW_TITLE = {"zh_TW": "Apink 成員介紹", "ko": "Apink 멤버 소개", "en": "Apink Member Profile"}
+
+
 class MemberProfileCard:
     """Dedicated Glassmorphism Apink Member Profile Card with Carousel and Dragging."""
 
@@ -342,7 +346,6 @@ class MemberProfileCard:
                 self.win.transient(parent)
         except Exception:
             pass
-        self.win.title("Apink Member Profile")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.resizable(False, False)
@@ -368,6 +371,11 @@ class MemberProfileCard:
         self.canvas.bind("<ButtonPress-1>", self._on_drag_begin)
         self.canvas.bind("<B1-Motion>", self._on_drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._on_drag_end)
+        # Bound to tags once: a binding per item left 13 Tcl commands behind on every redraw.
+        for tag, action in (("btn_close", self.close), ("btn_greet", self._greet),
+                            ("btn_prev", self.prev_member), ("btn_next", self.next_member),
+                            *((f"dot_{i}", partial(self.set_member_by_index, i)) for i in range(len(self.members)))):
+            self.canvas.tag_bind(tag, "<Button-1>", lambda _e, run=action: run())
 
         self.win.bind("<Escape>", lambda _e: self.close())
         self.win.bind("<Left>", lambda _e: self.prev_member())
@@ -708,8 +716,17 @@ class MemberProfileCard:
                      food_desc, taboo_desc),
         }
 
+    def _greet(self) -> None:
+        if self._closed or not self.on_greeting:
+            return
+        member_key = self.members[self.current_idx]
+        greeting = MEMBER_PROFILES[member_key]["greeting"]
+        if self.on_greeting(member_key, greeting.get(self.lang, greeting["zh_TW"])) is True:
+            self.play_avatar_cheer(cycles=2)
+
     def render_current(self) -> None:
         self._stop_avatar_cheer(reset_to_idle=False)
+        self.win.title(WINDOW_TITLE.get(self.lang, WINDOW_TITLE["zh_TW"]))
         self.canvas.delete("all")
         self._avatar_item_id = None
         member_key = self.members[self.current_idx]
@@ -761,11 +778,10 @@ class MemberProfileCard:
         )
 
         # Close button '✕'
-        close_id = self.canvas.create_text(
+        self.canvas.create_text(
             w - 24, 28, anchor="center",
             text="✕", font=(fam, 13, "bold"), fill=theme["accent"], tags=("btn_close",),
         )
-        self.canvas.tag_bind(close_id, "<Button-1>", lambda _e: self.close())
 
         # 3. Left Column: Avatar, Specs & Persona Pod
         av_x1, av_y1, av_x2, av_y2 = AVATAR_BOX_X1, AVATAR_BOX_Y1, AVATAR_BOX_X2, AVATAR_BOX_Y2
@@ -871,30 +887,18 @@ class MemberProfileCard:
 
         # 3c. "Say Hello" Interactive Pill Button (立體延伸)
         btn_y1, btn_y2 = 274, 314
-        greet_bg = _draw_round_rect(
+        _draw_round_rect(
             self.canvas, 16, btn_y1, 130, btn_y2,
             r=14, fill=theme["header_fill"], outline=theme["primary"], width=1.5, tags=("btn_greet",),
         )
-        greet_hitbox = self.canvas.create_rectangle(
+        self.canvas.create_rectangle(
             16, btn_y1, 130, btn_y2,
             fill="", outline="", tags=("btn_greet",),
         )
-        greet_txt = self.canvas.create_text(
+        self.canvas.create_text(
             cx, (btn_y1 + btn_y2) // 2,
             text=tx["greet"], font=(fam, 9, "bold"), fill=theme["primary"], tags=("btn_greet",),
         )
-
-        def _trigger_greet() -> None:
-            if self.on_greeting:
-                shown = self.on_greeting(
-                    member_key,
-                    profile['greeting'].get(self.lang, profile['greeting']['zh_TW']),
-                )
-                if shown is True:
-                    self.play_avatar_cheer(cycles=2)
-
-        for item in (greet_bg, greet_hitbox, greet_txt):
-            self.canvas.tag_bind(item, "<Button-1>", lambda _e: _trigger_greet())
 
         # 3d. Mascot Tag Pill
         _draw_round_rect(
@@ -976,28 +980,24 @@ class MemberProfileCard:
         # 5. Bottom Navigation Bar: Prev, Indicator Dots, Next
 
         # Prev Button
-        btn_prev_bg = _draw_round_rect(
+        _draw_round_rect(
             self.canvas, 22, nav_y1, 126, nav_y2,
             r=14, fill=theme["header_fill"], outline=theme["border"], width=1.5, tags=("btn_prev",),
         )
-        btn_prev_txt = self.canvas.create_text(
+        self.canvas.create_text(
             74, (nav_y1 + nav_y2) // 2,
             text=tx["prev"], font=(fam, 9, "bold"), fill=theme["accent"], tags=("btn_prev",),
         )
-        for item in (btn_prev_bg, btn_prev_txt):
-            self.canvas.tag_bind(item, "<Button-1>", lambda _e: self.prev_member())
 
         # Next Button
-        btn_next_bg = _draw_round_rect(
+        _draw_round_rect(
             self.canvas, w - 126, nav_y1, w - 22, nav_y2,
             r=14, fill=theme["bar_fill"], outline=theme["primary"], width=1.5, tags=("btn_next",),
         )
-        btn_next_txt = self.canvas.create_text(
+        self.canvas.create_text(
             w - 74, (nav_y1 + nav_y2) // 2,
             text=tx["next"], font=(fam, 9, "bold"), fill="#ffffff", tags=("btn_next",),
         )
-        for item in (btn_next_bg, btn_next_txt):
-            self.canvas.tag_bind(item, "<Button-1>", lambda _e: self.next_member())
 
         # 5 Indicator Dots with member colors
         dot_center_x = w // 2
@@ -1013,9 +1013,8 @@ class MemberProfileCard:
             fill_color = m_theme["primary"] if is_active else "#d6d6d6"
             outline_color = m_theme["accent"] if is_active else "#b0b0b0"
             tag = f"dot_{i}"
-            dot_id = self.canvas.create_oval(
+            self.canvas.create_oval(
                 dx - radius, dot_y - radius, dx + radius, dot_y + radius,
                 fill=fill_color, outline=outline_color, width=1.5, tags=(tag,),
             )
-            self.canvas.tag_bind(dot_id, "<Button-1>", lambda _e, target=i: self.set_member_by_index(target))
         scale_canvas(self.canvas, k)

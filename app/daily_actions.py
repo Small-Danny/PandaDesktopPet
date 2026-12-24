@@ -41,15 +41,15 @@ MID_AUTUMN = {
 # reference/最後動圖 (2026-11-10): bored, yawn, surprise and side hug are everyday moods.
 EVERYDAY_MOODS = ("daily_bored", "daily_yawn", "daily_surprise", "daily_hug_side")
 NATURAL_ANIMATIONS: dict[str, tuple[str, ...]] = {
-    "chorong": ('daily_greeting', 'daily_cat_cuddle', *EVERYDAY_MOODS),  # hot tea is 384 px: too small on the desktop, standby only
-    "bomi": ('daily_greeting', *EVERYDAY_MOODS),
-    "eunji": ('daily_greeting', 'daily_yawn_stretch', *EVERYDAY_MOODS),
-    "namjoo": ('daily_greeting', *EVERYDAY_MOODS),
-    "hayoung": ('daily_greeting', *EVERYDAY_MOODS),
+    "chorong": ('daily_greeting', 'daily_cat_cuddle', 'daily_two_cats_cuddle', *EVERYDAY_MOODS),  # hot tea is 384 px: too small on the desktop, standby only
+    "bomi": ('daily_greeting', 'daily_dog_cuddle', *EVERYDAY_MOODS),
+    "eunji": ('daily_greeting', 'daily_dog_cuddle', 'daily_yawn_stretch', *EVERYDAY_MOODS),
+    "namjoo": ('daily_greeting', 'daily_dog_cuddle', *EVERYDAY_MOODS),
+    "hayoung": ('daily_greeting', 'daily_pets_selfie', *EVERYDAY_MOODS),
 }
 NATURAL_POSES: dict[str, tuple[str, ...]] = {
     # walk_v3_* is drawn with salmon/coral patches (source 需求/初瓏4.jpg), not Chorong's pink.
-    "chorong": ("walk_v2_04", "walk_v2_03", "situational_v6_3/chorong_graceful_bow", "actions_v7/chorong_cheer_wave", "situational_v6_3/chorong_blanket_cozy", "situational_v6_2/chorong_headband_cozy", "lifestyle_v6_1/chorong_couch_cuddle",),
+    "chorong": ("walk_v2_04", "walk_v2_03", "situational_v6_3/chorong_graceful_bow", "actions_v7/chorong_cheer_wave", "situational_v6_3/chorong_blanket_cozy", "situational_v6_2/chorong_headband_cozy",),
     "bomi": ("walk_v2_03", "walk_v4_04", "walk_v2_01", "lifestyle_v6_2/bomi_double_heart_aegyo", "actions_v7/bomi_jump_cheer", "actions_v7/bomi_star_smile", "situational_v6_2/bomi_sunny_strut",),
     "eunji": ("walk_v2_02", "walk_v2_03", "walk_v2_01", "situational_v6_2/eunji_acoustic_guitar", "situational_v6_2/eunji_vocal_rest", "situational_v6_3/eunji_warm_hoodie_rest",),
     "namjoo": ("walk_v2_03", "walk_v2_04", "walk_v3_04", "actions_v7/namjoo_heart_walk", "situational_v6_2/namjoo_huge_heart_hug",),
@@ -144,7 +144,7 @@ SCENE_ACTIONS: dict[str, dict[str, tuple[str, ...]]] = {
         "hayoung": ("scene_moonlight", "situational_v6_3/hayoung_headphone_vibing", ),
     },
     "bg_standby_spring_picnic": {
-        "chorong": ("scene_picnic", "daily_cat_cuddle", "lifestyle_v6_1/chorong_couch_cuddle", "actions_v7/chorong_heart_tilt", "situational_v6_2/chorong_warm_teatime", ),
+        "chorong": ("scene_picnic", "daily_cat_cuddle", "daily_two_cats_cuddle", "actions_v7/chorong_heart_tilt", "situational_v6_2/chorong_warm_teatime", ),
         "bomi": ("scene_picnic", "actions_v7/bomi_jump_cheer", "situational_v6_2/bomi_chef_stew_pot", "situational_v6_2/bomi_lemon_tea_sip", ),
         "eunji": ("scene_picnic", "daily_greeting", ),
         "namjoo": ("scene_picnic", "daily_greeting", ),
@@ -162,11 +162,7 @@ SCENE_ACTIONS: dict[str, dict[str, tuple[str, ...]]] = {
     "campfire": {m: ("scene_campfire", ) for m in ("chorong", "bomi", "eunji", "namjoo", "hayoung")},
     "practice_room": {m: ("scene_practice_room", ) for m in ("chorong", "bomi", "eunji", "namjoo", "hayoung")},
     "concert_stage_audience": {
-        "chorong": ("special_cheer_lightstick", ),
-        "bomi": ("special_cheer_lightstick", "lifestyle_v6_2/bomi_slogan_towel_fist_pump", ),
-        "namjoo": ("special_cheer_lightstick", "situational_v6_2/namjoo_huge_heart_hug", ),
-        "hayoung": ("special_cheer_lightstick", ),
-        "eunji": ("special_cheer_lightstick", "special_sing_highnote", ),
+        m: ("special_cheer_lightstick", ) for m in ("chorong", "bomi", "eunji", "namjoo", "hayoung")
     },
     "bg_standby_dome_baseball": {
         "chorong": ("dome_baseball_cheer", ),

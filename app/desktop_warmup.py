@@ -16,6 +16,7 @@ CELEBRATION_ACTIONS = (
 )
 
 
+FESTIVAL_ACTIONS = (LANTERN.action, NEW_YEAR.action, LUNAR_NY.action, MID_AUTUMN_FESTIVAL.action, CHRISTMAS.action)
 WARM_FILL_LIMIT = 0.85
 
 
@@ -51,7 +52,21 @@ class DesktopWarmupManager(StandbyWarmupManager):
         active = plan.get("active_member") or MEMBER_KEYS[0]
         members = sorted(MEMBER_KEYS, key=lambda m: m != active)
         festival = festival_on(plan["today"])
+
+        def warm_festivals(menu=False):
+            # Explicit menu interest can refill even above the idle stop line.
+            for action in FESTIVAL_ACTIONS:
+                for member in members:
+                    yield_frame()
+                    if not menu and warm_budget_exhausted():
+                        return
+                    if load_exact_action(library, member, action, yield_fn=yield_frame) is not None:
+                        self.completed_items += 1
+
         try:
+            menu_priority = plan.get("active_scene") == "festival_menu"
+            if menu_priority:
+                warm_festivals(menu=True)
             yield_frame()
             from app.pink_context_menu import warm_context_menu_assets
             warm_context_menu_assets(root=plan["resource_root"], yield_fn=yield_frame)
@@ -70,11 +85,15 @@ class DesktopWarmupManager(StandbyWarmupManager):
                         return
                     if load_exact_action(library, member, action, yield_fn=yield_frame) is not None:
                         self.completed_items += 1
-            # Lowest priority: celebration looks for every member at this pet size.
+            if not menu_priority:
+                warm_festivals()
+            # Lowest priority: remaining celebration looks at this pet size.
             # Stop once the shared PREPARED budget is nearly full: at 384-480 px (192 DPI) the
             # remaining looks would only evict today's base/signature frames warmed above.
             for member in members:
                 for action in celebration_actions(library, member):
+                    if action in FESTIVAL_ACTIONS:
+                        continue
                     yield_frame()
                     if warm_budget_exhausted():
                         return

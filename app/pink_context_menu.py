@@ -131,8 +131,10 @@ class MenuItemSpec:
         is_danger: bool = False,
         is_separator: bool = False,
         tag_id: Optional[str] = None,
+        on_open: Optional[Callable[[], None]] = None,
     ) -> None:
         self.label = label
+        self.on_open = on_open
         self.command = command
         self.icon_name = icon_name
         self.submenu = list(submenu) if submenu else None
@@ -184,6 +186,7 @@ class PinkContextMenu:
         self._pressed_sub_item: int | None = None
         self._pressed_peek_item: int | None = None
         self._icon_refs: dict[str, ImageTk.PhotoImage] = {}
+        self._font_cache: dict[tuple[str, int, str], tkfont.Font] = {}
         self.last_clamped_pos: tuple[int, int] = (0, 0)
         self.last_sub_clamped_pos: tuple[int, int] = (0, 0)
 
@@ -238,6 +241,7 @@ class PinkContextMenu:
         self.canvas.bind("<ButtonRelease-1>", self._on_main_click)
         self.window.bind("<Escape>", lambda _e: self.close())
         self.window.bind("<FocusOut>", self._on_focus_out)
+        self.window.bind("<Destroy>", self._release_tk_objects, add="+")
 
         self.window.deiconify()
         self.window.lift()
@@ -284,14 +288,14 @@ class PinkContextMenu:
         return max(88, total + 10)
 
     def _font(self, size: int, weight: str = "normal") -> tkfont.Font:
-        cache = getattr(self, "_font_cache", None)
-        if cache is None:
-            cache = self._font_cache = {}
         key = (self.lang, size, weight)
-        font = cache.get(key)
+        font = self._font_cache.get(key)
         if font is None:
+            # Canvas.scale changes coordinates but leaves point-sized fonts at the original DPI.
+            if self.ui_scale < ui_scale(self.window):
+                size = -max(1, round(size * self.ui_scale * 96 / 72))
             font = tkfont.Font(root=self.window, family=_font_family(self.lang), size=size, weight=weight)
-            cache[key] = font
+            self._font_cache[key] = font
         return font
 
     def _label_font(self) -> tkfont.Font:
@@ -360,12 +364,11 @@ class PinkContextMenu:
         theme = MEMBER_THEMES.get(self.char_key, MEMBER_THEMES["chorong"])
         w, h = self._design_w, self._design_h
         k = self.ui_scale
-        fam = _font_family(self.lang)
-        f10b = (fam, 10, "bold")
-        f9b = (fam, 9, "bold")
-        f9n = (fam, 9, "normal")
-        f8n = (fam, 8, "normal")
-        f7b = (fam, 7, "bold")
+        f10b = self._font(10, "bold")
+        f9b = self._label_font()
+        f9n = self._font(9)
+        f8n = self._font(8)
+        f7b = self._font(7, "bold")
 
         # Soft outer glow & main pink card
         _draw_round_rect(c, 5, 7, w - 2, h - 2, r=20, fill=theme["glow"], outline="")
@@ -428,14 +431,19 @@ class PinkContextMenu:
                 )
 
             text_x = 26
+            label = item.label
             icon_img = self._get_icon(item.icon_name, size=round(22 * k))
             if icon_img is not None:
                 c.create_image(30, (ry1 + ry2) // 2, image=icon_img, anchor="center")
                 text_x = 48
+                # The drawn icon replaces the label's own symbol (it would show as a stray dot).
+                symbol, _, rest = label.partition(" ")
+                if rest and not any(ch.isalnum() for ch in symbol):
+                    label = rest
 
             fg_col = "#d32f2f" if item.is_danger else (theme["primary"] if is_hover or item.checked else "#3d2c35")
             prefix = "✓ " if item.checked else ""
-            clean_label = _bmp_safe_text(f"{prefix}{item.label}")
+            clean_label = _bmp_safe_text(f"{prefix}{label}")
             c.create_text(
                 text_x, (ry1 + ry2) // 2,
                 text=clean_label,
@@ -564,6 +572,9 @@ class PinkContextMenu:
             return
         self._close_submenu()
         self._active_sub_idx = parent_idx
+        parent = self.items[parent_idx]
+        if parent.submenu is sub_items and parent.on_open:
+            parent.on_open()
         self._sub_items = list(sub_items)
         self._sub_hover_idx = None
 
@@ -638,10 +649,9 @@ class PinkContextMenu:
 
         k = self.ui_scale
         theme = MEMBER_THEMES.get(self.char_key, MEMBER_THEMES["chorong"])
-        fam = _font_family(self.lang)
-        f9b = (fam, 9, "bold")
-        f9n = (fam, 9, "normal")
-        measure_font = self._label_font() if text_px else None
+        f9b = self._label_font()
+        f9n = self._font(9)
+        measure_font = f9b if text_px else None
 
         _draw_round_rect(c, 5, 7, sub_w - 2, sub_h - 2, r=18, fill=theme["glow"], outline="")
         _draw_round_rect(c, 3, 3, sub_w - 5, sub_h - 5, r=18, fill="#fff8fb", outline=theme["border"], width=2.2)
@@ -847,6 +857,13 @@ class PinkContextMenu:
             pass
         self.close()
 
+    def _release_tk_objects(self, event=None) -> None:
+        # A closed menu can outlive Tcl. Release its named fonts and images
+        # on the Tk thread, including when a parent destroys the menu directly.
+        if event is None or event.widget is self.window:
+            self._icon_refs.clear()
+            self._font_cache.clear()
+
     def close(self) -> None:
         if self._closed:
             return
@@ -863,7 +880,7 @@ class PinkContextMenu:
                 self.window.destroy()
         except Exception:
             pass
-        self._icon_refs.clear()
+        self._release_tk_objects()
         if self.on_close is not None:
             try:
                 self.on_close()
@@ -1333,7 +1350,7 @@ def build_pet_context_menu_items(pet: Any) -> list[MenuItemSpec]:
     char_key = getattr(pet, "char_key", "chorong")
     settings = getattr(pet, "settings", {}) or {}
 
-    # 1. Actions & Status Card Submenu
+    # 1. Actions submenu
     cameo_on = bool(settings.get("cameo_enabled", True))
     stay_in_place_on = bool(settings.get("stay_in_place", False))
     action_sub = [
@@ -1343,7 +1360,6 @@ def build_pet_context_menu_items(pet: Any) -> list[MenuItemSpec]:
         MenuItemSpec(t("sleep", lang), lambda: pet.set_state("sleep", manual=True), checked=(getattr(pet, "state", "") == "sleep")),
         MenuItemSpec("", is_separator=True),
         MenuItemSpec(t("stay_in_place_toggle", lang), getattr(pet, "toggle_stay_in_place", None), checked=stay_in_place_on),
-        MenuItemSpec(t("status_card", lang), getattr(pet, "show_status_card", None)),
         MenuItemSpec(t("member_profile", lang), getattr(pet, "open_profile_card", None)),
         *(
             [MenuItemSpec(t("fortune_daily_bubble", lang), getattr(pet, "show_daily_fortune_bubble"))]
@@ -1362,15 +1378,23 @@ def build_pet_context_menu_items(pet: Any) -> list[MenuItemSpec]:
     # 2. Signature Moves & Party Previews Submenu
     member_moves = {
         "chorong": (("special_move_cartwheel", "special_cartwheel"), ("special_move_hapkido", "special_hapkido_kick"),
-                    ("special_move_blow_kiss", "special_blow_kiss"), ("special_move_cat", "daily_cat_cuddle")),
+                    ("special_move_blow_kiss", "special_blow_kiss"), ("special_move_cat", "daily_cat_cuddle"),
+                    ("special_move_two_cats", "daily_two_cats_cuddle")),
         "bomi": (("special_move_gorilla", "special_gorilla"), ("special_move_taekwondo", "special_taekwondo"),
-                 ("special_move_mukbang", "interaction_eat")),
+                 ("special_move_mukbang", "interaction_eat"), ("special_move_dog_bomi", "daily_dog_cuddle")),
         "eunji": (("special_move_highnote", "special_sing_highnote"), ("special_move_boxing_eunji", "special_boxing"),
-                  ("special_move_guitar", "special_guitar"), ("special_move_stretch", "standby_stretch"),
+                  ("special_move_guitar", "special_guitar"), ("special_move_dog_eunji", "daily_dog_cuddle"), ("special_move_stretch", "standby_stretch"),
                   ("special_move_eunji_dome_dream", "special_eunji_dome_dream")),
         "namjoo": (("special_move_boxing_namjoo", "special_boxing"),
-                   ("special_move_flamingo", "scene_flamingo")),
-        "hayoung": (("special_move_soccer", "special_soccer_kick"), ("special_move_gaming", "special_gaming")),
+                   ("special_move_flamingo", "scene_flamingo"),
+                   ("special_move_violet_bubbles", "special_violet_bubbles"),
+                   ("special_move_chef_flip", "special_chef_flip"),
+                   ("special_move_dog_namjoo", "daily_dog_cuddle")),
+        "hayoung": (("special_move_soccer", "special_soccer_kick"), ("special_move_gaming", "special_gaming"),
+                    ("special_move_keeper_save", "special_keeper_save"),
+                    ("special_move_pixel_win", "special_pixel_win"),
+                    ("special_move_scarf_cheer", "special_scarf_cheer"),
+                    ("special_move_pets_selfie", "daily_pets_selfie")),
     }
     eunji_fortune_moves = (
         ("special_move_eunji_fortune_tarot", "fortune_tarot_reader"),
@@ -1510,22 +1534,28 @@ def build_pet_context_menu_items(pet: Any) -> list[MenuItemSpec]:
         MenuItemSpec(t("autostart", lang), getattr(pet, "toggle_autostart", None), checked=autostart_on),
         MenuItemSpec(t("hide_to_tray", lang), getattr(pet, "hide_to_tray", None)),
     ]
+    settings_tools_sub = [
+        MenuItemSpec(t("settings_panel", lang), getattr(pet, "open_settings_panel", None), tag_id="row_settings"),
+        MenuItemSpec(t("cursor_style_menu", lang), None, submenu=cursor_sub, tag_id="row_cursor"),
+        MenuItemSpec(t("lang_switch", lang), None, submenu=lang_sub, tag_id="row_lang"),
+    ]
+    if developer_mode:
+        settings_tools_sub.append(MenuItemSpec("", is_separator=True))
+        settings_tools_sub.append(
+            MenuItemSpec(t("dev_tools_menu", lang), None, submenu=dev_sub, tag_id="row_dev")
+        )
     items = [
-        MenuItemSpec(t("status_card", lang), getattr(pet, "show_status_card", None), icon_name="icon_paws", submenu=action_sub, tag_id="row_actions"),
+        MenuItemSpec(t("menu_actions", lang), icon_name="icon_paws", submenu=action_sub, tag_id="row_actions"),
+        MenuItemSpec(t("status_card", lang), getattr(pet, "show_status_card", None), icon_name="icon_clock", tag_id="row_status"),
+        MenuItemSpec(t("collection", lang), getattr(pet, "open_collection_panel", None), icon_name="icon_photo", tag_id="row_collection"),
         MenuItemSpec(t("chat", lang), getattr(pet, "chat_with_pet", None), icon_name="icon_chat", tag_id="row_chat"),
         MenuItemSpec(t("food_cafe", lang), getattr(pet, "open_food_panel", None), icon_name="icon_food", tag_id="row_food"),
-        MenuItemSpec(t("special_moves_menu", lang), None, icon_name="icon_trophy", submenu=special_sub, tag_id="row_special"),
+        MenuItemSpec(t("special_moves_menu", lang), None, icon_name="icon_trophy", submenu=special_sub,
+                     tag_id="row_special", on_open=getattr(pet, "_warm_festival_menu", None)),
         MenuItemSpec(f"{t('switch_character', lang)} ({get_member_display_name(char_key, lang)})", None, icon_name="icon_photo", submenu=char_sub, tag_id="row_char"),
         MenuItemSpec(t("standby", lang), None, icon_name="icon_sleep", submenu=standby_sub, tag_id="row_standby"),
         MenuItemSpec(t("notif_drawer_menu", lang), getattr(pet, "open_notification_drawer", None), icon_name="icon_clock", submenu=notif_sub, badge=drawer_badge, tag_id="row_notif"),
-        MenuItemSpec(t("cursor_style_menu", lang), None, icon_name="icon_paws", submenu=cursor_sub, tag_id="row_cursor"),
-        MenuItemSpec(t("settings_panel", lang), getattr(pet, "open_settings_panel", None), icon_name="icon_settings", tag_id="row_settings"),
-        MenuItemSpec(t("lang_switch", lang), None, icon_name="icon_settings", submenu=lang_sub, tag_id="row_lang"),
-    ]
-    if developer_mode:
-        items.append(MenuItemSpec(t("dev_tools_menu", lang), None, icon_name="icon_settings",
-                                  submenu=dev_sub, tag_id="row_dev"))
-    items += [
+        MenuItemSpec(t("settings_tools_menu", lang), None, icon_name="icon_settings", submenu=settings_tools_sub, tag_id="row_settings_tools"),
         MenuItemSpec("", is_separator=True),
         MenuItemSpec(t("exit", lang), getattr(pet, "close", None), is_danger=True, tag_id="row_exit"),
     ]

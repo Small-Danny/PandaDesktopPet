@@ -23,6 +23,7 @@ from app.main import RES_ROOT, PandaPet  # noqa: E402
 from app.sprites import SpriteLibrary  # noqa: E402
 from app.standby import SCENES as STANDBY_SCENES, scene_fits  # noqa: E402
 from app.storage.settings import DEFAULT_RUNTIME, DEFAULT_SETTINGS, PersistenceService  # noqa: E402
+from tests.plain_day import plain_day  # noqa: E402
 
 KNOWN_NEW_MOON = dt.datetime(2000, 1, 6, 18, 14)
 SYNODIC_DAYS = 29.530588
@@ -80,14 +81,16 @@ class PoolTest(unittest.TestCase):
     def test_musical_stage_has_the_redrawn_eunji_and_a_curtain_call_for_all(self) -> None:
         from app.engine.assets import AssetRegistry
         registry = AssetRegistry(RES_ROOT / "work/asset_registry.json", RES_ROOT)
-        # Her first step/pose had Namjoo's face; the user redrew both (2026-11-10).
-        for action in ("musical_step", "musical_pose"):
-            self.assertTrue(all("/v2/" in f for f in registry.resolve("eunji", action).frames), action)
+        # Her first step/pose had Namjoo's face; the user redrew both (2026-11-10),
+        # and all five musical_pose were upgraded to 4-frame animations in v2_20261220.
+        self.assertTrue(all("/v2/" in f for f in registry.resolve("eunji", "musical_step").frames), "musical_step")
+        self.assertTrue(all("/v2_20261220/" in f for f in registry.resolve("eunji", "musical_pose").frames), "musical_pose")
         lib = SpriteLibrary(RES_ROOT)
         self.assertIn("musical_step", SCENE_ACTIONS["bg_standby_musical_theater"]["namjoo"])
         for member, actions in SCENE_ACTIONS["bg_standby_musical_theater"].items():
             self.assertIn("musical_bow", actions, member)
             self.assertEqual(len(load_exact_action(lib, member, "musical_bow").frames), 4, member)
+            self.assertEqual(len(load_exact_action(lib, member, "musical_pose").frames), 4, member)
 
     def test_new_foods_and_scene_moves_are_drawn_for_all_five(self) -> None:
         """reference/最後動圖/補圖 (2026-11-10): each food plays its own feed_ animation first."""
@@ -158,8 +161,10 @@ class PetTest(unittest.TestCase):
         PersistenceService(Path(tmp.name)).save(
             dict(DEFAULT_SETTINGS, mode="manual", manual_character="chorong", onboarding_prompted=True),
             dict(DEFAULT_RUNTIME))
-        self.pet = PandaPet(data_dir=Path(tmp.name))
+        with plain_day():
+            self.pet = PandaPet(data_dir=Path(tmp.name))
         self.addCleanup(self.pet.close)
+        self.on(2026, 11, 8)   # an ordinary day unless the test picks a date, so festivals don't change results
         self.pet.speech.hold(True)
         self.submit = mock.patch.object(self.pet.coord, "submit", wraps=self.pet.coord.submit)
         self.spy = self.submit.start()
@@ -366,7 +371,10 @@ class PetTest(unittest.TestCase):
         from app.pink_context_menu import build_pet_context_menu_items
         from app.action_frames import load_exact_action
         wanted = {"namjoo": ("scene_flamingo",),
-                  "chorong": ("daily_cat_cuddle",), "bomi": ("interaction_eat",)}
+                  "chorong": ("daily_cat_cuddle", "daily_two_cats_cuddle"),
+                  "bomi": ("interaction_eat", "daily_dog_cuddle"), "eunji": ("daily_dog_cuddle",),
+                  "hayoung": ("daily_pets_selfie",)}
+        wanted["namjoo"] += ("daily_dog_cuddle",)
         for member, actions in wanted.items():
             self.assertEqual(tuple(a for a in actions if a in self.pet.available_special_actions(member)), actions)
             for act in actions:
@@ -384,7 +392,9 @@ class PetTest(unittest.TestCase):
                 labels.append(row.label)
                 if getattr(row, "submenu", None):
                     stack.append(row.submenu)
-        for key in ("special_move_flamingo", "special_move_cat", "special_move_mukbang"):
+        for key in ("special_move_flamingo", "special_move_cat", "special_move_mukbang", "special_move_two_cats",
+                    "special_move_dog_bomi", "special_move_dog_eunji", "special_move_dog_namjoo",
+                    "special_move_pets_selfie"):
             self.assertIn(t(key, "zh_TW"), labels)
             for lang in ("ko", "en"):
                 self.assertNotEqual(t(key, lang), key)
@@ -642,17 +652,25 @@ class PetTest(unittest.TestCase):
             self.pet.poll_calendar()
             self.assertIsNone(self.pet._visual_action())
 
-            # Defensive fallback when festival_new_year art is unavailable: everyday clothes + lightstick, NEVER hanbok
+            # Defensive fallback when festival_new_year art is genuinely unavailable in registry:
+            # everyday clothes + lightstick, NEVER hanbok (cold _action_frames None alone must NOT trigger fallback).
             real_frames = self.pet._action_frames
+            from app.action_frames import available_actions as real_available
             self.pet.calendar.clock.now = lambda: dt.datetime(2028, 1, 1, 0, 5, 0)
             self.pet._new_year_celebrated = False
             self.pet._new_year_celebrated_year = None
             self.pet._ny_countdown_year = None
+            self.pet.group_celebration = None
             grp.reset_mock()
             with mock.patch.object(
                 self.pet,
                 "_action_frames",
                 side_effect=lambda m, a: None if a == "festival_new_year" else real_frames(m, a),
+            ), mock.patch(
+                "app.main.available_actions",
+                side_effect=lambda lib, m, cands: tuple(
+                    a for a in real_available(lib, m, cands) if a != "festival_new_year"
+                ),
             ):
                 self.pet.poll_calendar()
                 self.assertIsNone(self.pet._active_festival_costume())

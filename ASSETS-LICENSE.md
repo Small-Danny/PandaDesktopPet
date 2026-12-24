@@ -8,7 +8,7 @@
 
 **權利歸屬**：熊貓角色造型靈感來自 Apink 官方周邊。Apink 名稱、成員姓名、肖像與官方角色的相關權利屬於各自權利人。美術素材以官方熊貓角色為參考，經 AI 圖像工具製作及手工修整，不含官方圖檔、成員照片、音訊或影片。
 
-對話氣泡中的陪伴台詞、餵食反應與提醒，是為本程式創作或依成員公開形象改寫的內容，**不是經認證的成員發言紀錄或訪談逐字稿**，請勿當作本人說過的話引用。極少數句子保留成員公開心聲意涵，但不引用節目名稱或年份，屬非商業二創。若有任何文句被認為與節目內容、訪談或歌詞過於相近，或造成任何疑慮，請透過下方管道聯繫，我們將盡速修改或移除。
+對話氣泡中的陪伴台詞、餵食反應與提醒，是為本程式創作或依成員公開形象改寫的內容，**不是經認證的成員發言紀錄或訪談逐字稿**，請勿當作本人說過的話引用。標示「💬 成員原話」的句子例外：內容節錄自公開訪問、演出報導與官方影片字幕；官方只提供英文字幕的影片，韓文由本專案依英文字幕轉譯，可能與本人當下的用字不同。其餘中文與英文為本專案翻譯，並非官方譯文。極少數句子保留成員公開心聲意涵，但不引用節目名稱或年份，屬非商業二創。若有任何文句被認為與節目內容、訪談或歌詞過於相近，或造成任何疑慮，請透過下方管道聯繫，我們將盡速修改或移除。
 
 **允許使用**：在不妨礙原權利人權益的前提下，本專案僅允許隨本程式原樣、免費地執行與分享素材，不授予任何其他用途的權利。
 
@@ -24,7 +24,7 @@
 
 **권리 귀속**: 판다 캐릭터는 Apink 공식 굿즈에서 영감을 받았습니다. Apink 명칭, 멤버 이름과 초상, 공식 캐릭터에 관한 권리는 각 권리자에게 있습니다. 미술 소재는 공식 판다 캐릭터를 참고하여 AI 이미지 도구로 제작하고 수작업으로 수정했으며, 공식 이미지 파일이나 멤버의 사진·음성·영상을 포함하지 않습니다.
 
-말풍선의 동반 대사, 먹이 반응과 알림은 이 프로그램을 위해 창작하거나 멤버의 공개적 이미지를 바탕으로 각색한 내용입니다. **검증된 실제 발언 기록이나 인터뷰 전문이 아니므로 멤버가 직접 한 말로 인용하지 마세요.** 일부 문장은 멤버가 공개적으로 전한 마음의 뜻을 살렸으나 방송명이나 연도를 인용하지 않는 비상업 팬 창작입니다. 방송 내용, 인터뷰 또는 가사와 지나치게 유사하거나 우려되는 문구가 있다면 아래 연락처로 알려 주세요. 확인 후 신속히 수정하거나 삭제하겠습니다.
+말풍선의 동반 대사, 먹이 반응과 알림은 이 프로그램을 위해 창작하거나 멤버의 공개적 이미지를 바탕으로 각색한 내용입니다. **검증된 실제 발언 기록이나 인터뷰 전문이 아니므로 멤버가 직접 한 말로 인용하지 마세요.** 단, '💬 멤버가 전한 말'로 표시된 문장은 공개 인터뷰, 공연 보도, 공식 영상 자막에서 발췌한 것입니다. 공식 자막이 영어로만 제공된 영상은 한국어를 이 프로젝트가 영어 자막에서 옮긴 것이므로 실제 표현과 다를 수 있습니다. 그 밖의 중국어와 영어는 공식 번역이 아닌 이 프로젝트의 번역입니다. 일부 문장은 멤버가 공개적으로 전한 마음의 뜻을 살렸으나 방송명이나 연도를 인용하지 않는 비상업 팬 창작입니다. 방송 내용, 인터뷰 또는 가사와 지나치게 유사하거나 우려되는 문구가 있다면 아래 연락처로 알려 주세요. 확인 후 신속히 수정하거나 삭제하겠습니다.
 
 **허용되는 이용**: 원권리자의 권리를 침해하지 않는 범위 내에서, 이 프로그램과 함께 소재를 변경 없이 무료로 실행하고 공유하는 것만 허용하며 그 외 어떠한 용도의 권리도 부여하지 않습니다.
 
@@ -40,7 +40,7 @@ This program is an unofficial, non-commercial fan project. It is free, with no a
 
 **Ownership**: The pandas are inspired by official Apink merchandise. Rights in the Apink name, members' names and likenesses, and official characters belong to their respective owners. The artwork was made with AI image tools using the official panda characters as reference and edited by hand. It contains no official image files or photos, audio, or video of the members.
 
-Companion lines, feeding reactions, and reminders were written for this program or adapted from the members' public image. **They are not verified records of members' statements or interview transcripts; do not quote them as the members' own words.** A very small number of lines retain the meaning of publicly expressed sentiments without citing program names or years; they are non-commercial fan adaptations. If any line is found to be overly similar to broadcast content, interviews, or song lyrics, or raises any concern, please contact us and it will be modified or removed promptly.
+Companion lines, feeding reactions, and reminders were written for this program or adapted from the members' public image. **They are not verified records of members' statements or interview transcripts; do not quote them as the members' own words.** Lines marked "💬 In Her Own Words" are the exception: they are excerpted from public interviews, concert reports, and official video subtitles. Where a video only has official English subtitles, the Korean is this project's translation from that English and may differ from the words actually spoken. Other Chinese and English text is this project's own translation, not an official one. A very small number of lines retain the meaning of publicly expressed sentiments without citing program names or years; they are non-commercial fan adaptations. If any line is found to be overly similar to broadcast content, interviews, or song lyrics, or raises any concern, please contact us and it will be modified or removed promptly.
 
 **Permitted use**: Subject to the rights of the respective rights holders, the Assets may only be used and shared unchanged, free of charge, as part of this program; no rights are granted for any other purpose.
 

@@ -46,6 +46,31 @@ class TestBirthdayParsing(unittest.TestCase):
         self.assertEqual(clean_nickname(""), DEFAULT_NICKNAME)
         self.assertEqual(len(clean_nickname("x" * 50)), NICKNAME_MAX)
 
+    def test_birthday_preview_localizes_only_the_default_nickname(self) -> None:
+        from types import SimpleNamespace
+        from app.main import PandaPet
+
+        cases = [(stored, lang, name)
+                 for lang, name in (("zh_TW", "粉熊"), ("ko", "판다"), ("en", "PANDA"))
+                 for stored in (None, "", "粉熊", "판다", "PANDA")]
+        cases += [("Mina", lang, "Mina") for lang in ("zh_TW", "ko", "en")]
+        for member in ("chorong", "bomi", "eunji", "namjoo", "hayoung"):
+            for stored, lang, name in cases:
+                with self.subTest(member=member, stored=stored, lang=lang):
+                    shown = []
+                    pet = SimpleNamespace(
+                        settings={"user_nickname": stored}, calendar=SimpleNamespace(user_nickname="粉熊"),
+                        lang=lang, char_key=member, record_activity=lambda: None,
+                        celebrate_together=lambda on_ready: on_ready(),
+                        _toast=lambda text, **kw: shown.append((text, kw["header"])),
+                    )
+                    PandaPet.preview_user_birthday_event(pet)
+                    self.assertEqual(len(shown), 1)
+                    for text in shown[0]:
+                        self.assertIn(name, text)
+                        if name != "粉熊":
+                            self.assertNotIn("粉熊", text)
+
     def test_rounded_card_dialog_widget_and_flow(self) -> None:
         root = tk.Tk()
         root.withdraw()

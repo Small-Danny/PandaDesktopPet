@@ -18,6 +18,20 @@ class PersistenceTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.service = PersistenceService(self.root)
 
+    def test_feature_tips_round_trip_with_legacy_passion(self):
+        self.service.save_runtime({"cheer_passion": 50})
+        runtime = self.service.load()[1]
+        self.assertEqual(runtime["feature_tips_seen"], [])
+        runtime["feature_tips_seen"].append("collection")
+        self.service.save_runtime(runtime)
+        loaded = PersistenceService(self.root).load()[1]
+        self.assertEqual(loaded["feature_tips_seen"], ["collection"])
+        self.assertEqual(loaded["cheer_passion"], 50)
+        self.assertEqual(DEFAULT_RUNTIME["feature_tips_seen"], [])
+        for invalid in (None, "collection", ["ok", 1], {}):
+            with self.assertRaisesRegex(ValueError, "feature_tips_seen"):
+                self.service.save_runtime({"feature_tips_seen": invalid})
+
     def test_empty_directory_defaults_do_not_write(self):
         settings, runtime = self.service.load()
         self.assertEqual(settings["mode"], "auto")

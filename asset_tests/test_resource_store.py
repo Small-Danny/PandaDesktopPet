@@ -206,6 +206,35 @@ class ResourceStoreTests(unittest.TestCase):
         self.assertEqual(summary["entry_count"], len(rel_paths))
         return pak_path
 
+    def test_pack_shares_identical_bytes_but_retains_names_and_codecs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = b"identical" * 100
+            files = {"a.png": data, "b.png": data, "other.png": data[:-1] + b"!",
+                     "same.txt": data, "same.json": data}
+            for key, payload in files.items():
+                (root / key).write_bytes(payload)
+            pak = root / "test.pak"
+            summary = pack_assets(root, pak, list(files))
+            self.assertEqual(summary["entry_count"], 5)
+            self.assertEqual(summary["payload_count"], 3)
+            store = PakResourceStore(pak)
+            entries = store._entries
+            self.assertEqual(entries["a.png"], entries["b.png"])
+            self.assertEqual(entries["same.txt"], entries["same.json"])
+            self.assertNotEqual(entries["a.png"]["codec"], entries["same.txt"]["codec"])
+            self.assertEqual(summary["shared_bytes"], len(data) + entries["same.txt"]["size"])
+            for key, payload in files.items():
+                self.assertEqual(store.read_bytes(key), payload)
+            raw = bytearray(pak.read_bytes())
+            raw[entries["a.png"]["offset"]] ^= 1
+            pak.write_bytes(raw)
+            changed = PakResourceStore(pak)
+            for key in ("a.png", "b.png"):
+                with self.assertRaises(ValueError):
+                    changed.read_bytes(key)
+            self.assertEqual(changed.read_bytes("other.png"), files["other.png"])
+
     def test_pak_roundtrip_traversal_rejection_and_tamper_detection(self) -> None:
         with tempfile.TemporaryDirectory() as src_tmp, tempfile.TemporaryDirectory() as pak_tmp:
             src_dir, pak_dir = Path(src_tmp), Path(pak_tmp)

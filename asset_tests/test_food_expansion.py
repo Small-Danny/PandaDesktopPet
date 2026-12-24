@@ -42,7 +42,11 @@ NEW_DRINKS = [
     "tw_brown_sugar_boba", "tw_strawberry_boba", "tw_white_soymilk", "tw_black_soymilk", "tw_oolong_tea",
     "tw_mango_smoothie", "tw_wintermelon_tea", "tw_lemon_aiyu",
 ]
-NEW_IDS = NEW_MEALS + NEW_DESSERTS + NEW_DRINKS
+MEMBER_LIKED_IDS = [  # 2026-12-23: foods members said they like
+    "cn_yangzhi_ganlu", "kr_burdock_tea", "kr_persimmon_mochi", "pea_snack",
+    "kr_yakgwa", "kr_miyeokguk", "kr_spam_rice", "my_nasi_lemak",
+]
+NEW_IDS = NEW_MEALS + NEW_DESSERTS + NEW_DRINKS + MEMBER_LIKED_IDS
 BY_ID = {f["id"]: f for f in FOOD_ITEMS}
 
 
@@ -95,7 +99,7 @@ class FoodExpansionTest(unittest.TestCase):
     def test_categories(self) -> None:
         kinds = [get_food_kind(f) for f in FOOD_ITEMS]
         self.assertEqual((kinds.count("meal"), kinds.count("dessert"), sum(k in DRINK_KINDS for k in kinds)),
-                         (30, 13, 13))
+                         (34, 16, 14))
         for fid in NEW_MEALS:
             self.assertEqual(get_food_kind(BY_ID[fid]), "meal", fid)
         for fid in NEW_DESSERTS:
@@ -123,7 +127,9 @@ class FoodExpansionTest(unittest.TestCase):
                     self.assertIn((fid, member), FOOD_PREFERENCE_SOURCES)
         self.assertEqual({k for k in FOOD_PREFERENCE_SOURCES}, {
             ("tw_beef_noodle", "eunji"), ("tw_chili_wontons", "namjoo"), ("tw_white_soymilk", "namjoo"),
-            ("tw_black_soymilk", "namjoo"), ("kr_kotdoritang", "hayoung")})
+            ("tw_black_soymilk", "namjoo"), ("kr_kotdoritang", "hayoung"),
+            ("cn_yangzhi_ganlu", "chorong"), ("kr_burdock_tea", "chorong"), ("kr_persimmon_mochi", "hayoung"),
+            ("pea_snack", "hayoung"), ("kr_yakgwa", "eunji"), ("kr_miyeokguk", "eunji"), ("kr_spam_rice", "bomi")})
         self.assertEqual(BY_ID["tw_century_egg_tofu"]["favorites"], [])
 
     def test_feeding_new_foods(self) -> None:

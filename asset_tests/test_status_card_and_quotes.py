@@ -17,7 +17,7 @@ from app.personalities import (
 )
 
 
-EXPECTED_COUNTS = {"chorong": 62, "bomi": 61, "eunji": 64, "namjoo": 61, "hayoung": 61}
+EXPECTED_COUNTS = {"chorong": 83, "bomi": 82, "eunji": 94, "namjoo": 84, "hayoung": 81}
 
 
 def test_warm_quotes_loaded():
@@ -26,11 +26,11 @@ def test_warm_quotes_loaded():
         assert m in WARM_QUOTES, f"Missing {m} in quotes"
         assert len(WARM_QUOTES[m]) == expected, f"Expected {expected} quotes for {m}, got {len(WARM_QUOTES[m])}"
         for q in WARM_QUOTES[m]:
-            assert q.get("quote_category") == "COMPANION_LINE"
+            assert q.get("quote_category") in ("COMPANION_LINE", "MEMBER_SAID")
             for lang in ("zh", "ko", "en"):
                 assert len(q.get(lang, "").strip()) > 0
 
-    print("[PASS] 309 companion lines verified across 5 members in 3 languages!")
+    print("[PASS] 424 lines (349 companion + 75 said) verified across 5 members in 3 languages!")
 
 
 def test_quote_retrieval():

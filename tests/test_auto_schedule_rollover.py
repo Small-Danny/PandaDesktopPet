@@ -96,6 +96,7 @@ class AutoScheduleRolloverTests(unittest.TestCase):
     def test_busy_states_defer_until_back_to_normal(self) -> None:
         blockers = {
             "standby": lambda p, on: setattr(p, "standby_overlay", object() if on else None),
+            "menu": lambda p, on: setattr(p, "_menu_active", on),
             "standby_resume": lambda p, on: setattr(p, "_standby_resume_pending", on),
             "locked": lambda p, on: setattr(p, "_desktop_was_locked", on),
             "dragging": lambda p, on: setattr(p, "dragging", on),

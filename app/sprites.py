@@ -82,14 +82,16 @@ class SpritePreparationWorker:
         self._closed = False
         self._thread = None
 
-    def submit(self, key, prepare, args, *, urgent=False) -> bool:
+    def submit(self, key, prepare, args, *, urgent=False, evicted=None) -> bool:
         with self._ready:
             if self._closed:
                 return False
             if key not in self._requests and len(self._requests) >= self.MAX_REQUESTS:
                 if not urgent:
                     return False
-                self._requests.popitem(last=True)
+                dropped, _ = self._requests.popitem(last=True)
+                if evicted is not None:
+                    evicted.append(dropped)
             self._requests[key] = (prepare, args)
             if urgent:
                 self._requests.move_to_end(key, last=False)
@@ -124,9 +126,12 @@ class SpritePreparationWorker:
             self._active = self._result = None
             self._ready.notify()
 
-    def join(self) -> None:
-        if self._thread is not None:
-            self._thread.join()
+    def join(self, timeout: float = 2.0) -> bool:
+        """Wait a bounded time; False while the thread still lives (it may be waiting for Tk)."""
+        if self._thread is None:
+            return True
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
 
     def _check_active(self) -> None:
         with self._ready:

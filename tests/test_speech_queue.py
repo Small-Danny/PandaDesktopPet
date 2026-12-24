@@ -40,6 +40,14 @@ class TestSpeechQueue(unittest.TestCase):
         self.clock = FakeClock()
         self.q = SpeechQueue(clock=self.clock)
 
+    def test_click_callback_survives_requeue(self):
+        callback = lambda: None
+        self.q.offer(sp("tip", Priority.SYSTEM, on_click=callback))
+        self.q.offer(sp("other", Priority.USER))
+        self.q.closed()
+        self.assertIs(self.q.next_ready().on_click, callback)
+        self.assertIsNone(SpeechRequest("normal").on_click)
+
     def test_show_when_free(self) -> None:
         self.assertEqual(self.q.offer(sp("hi", Priority.USER)), D.SHOW)
         self.assertEqual(self.q.current.text, "hi")

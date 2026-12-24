@@ -24,6 +24,19 @@ from app.sprites import SpriteLibrary
 from app.standby import PandaStandbyOverlay, WallpaperSpec, load_wallpapers
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 def _make_member_rgba(color: tuple[int, int, int, int], *, size: int = 160, hat_top: int = 12) -> Image.Image:
     """Create a sprite with a tall hat peaking at `hat_top` and opaque feet near bottom."""
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))

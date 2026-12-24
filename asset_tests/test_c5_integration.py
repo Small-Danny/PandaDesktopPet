@@ -152,6 +152,8 @@ def test_cameo_on_secondary_monitor(_mock_idle) -> None:
 
 
 if __name__ == "__main__":
+    from tests.plain_day import plain_day
+    plain_day().start()
     test_user_birthday_flow()
     test_host_faces_guest()
     test_cameo_on_secondary_monitor()

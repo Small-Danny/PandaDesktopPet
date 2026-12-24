@@ -84,13 +84,31 @@ def is_emoji(cluster: str) -> bool:
     return False
 
 
+_NO_LINE_START = frozenset("，。、！？；：）」』】》〉…—～·,.!?;:)]}%")
+_NO_LINE_END = frozenset("（「『【《〈([{")
+
+
+def _is_han_or_kana(cluster: str) -> bool:
+    code = ord(cluster[0])
+    return 0x3400 <= code <= 0x9FFF or 0x3040 <= code <= 0x30FF or cluster in _NO_LINE_START and code > 0x2000
+
+
+def _can_break(before: str, after: str) -> bool:
+    """After whitespace, or beside a Chinese/Japanese character (Hangul wraps at spaces)."""
+    if before.isspace():
+        return True
+    if after.isspace() or after in _NO_LINE_START or before in _NO_LINE_END or is_emoji(after):
+        return False
+    return _is_han_or_kana(before) or _is_han_or_kana(after)
+
+
 def layout_lines(
     text: str,
     max_width: float,
     measure: Callable[[str], float],
     emoji_width: float,
 ) -> tuple[tuple[str, ...], ...]:
-    """Wrap at whitespace when possible, otherwise at intact cluster boundaries.
+    """Wrap at whitespace or between Chinese characters, otherwise at intact clusters.
 
     Explicit LF/CRLF/CR and blank paragraphs survive. Spaces are retained, including
     spaces at soft line ends. Nonemoji text is measured in contiguous runs so font
@@ -175,9 +193,9 @@ def layout_lines(
                     lines.append((clusters[start],))
                     start = end
                     break
-                # Last whitespace among the fitting prefix is the preferred break.
-                split = next((i + 1 for i in range(end - 2, start - 1, -1)
-                              if clusters[i].isspace()), end - 1)
+                # The last natural break in the fitting prefix fills the line best.
+                split = next((i for i in range(end - 1, start, -1)
+                              if _can_break(clusters[i - 1], clusters[i])), end - 1)
                 lines.append(tuple(clusters[start:split]))
                 start = split
             guess = max(1, start - line_start)

@@ -88,6 +88,27 @@ class PublicExportTest(unittest.TestCase):
         self.assertNotIn("work/characters/bomi/new_unreviewed.png", files)
         self.assertNotIn("work/characters/bomi/blocked.png", files)
 
+    def test_only_superseded_stage2_revisions_are_omitted(self):
+        batch = "bomi/stage2_20261108/scene/"
+        for name in ("old.png", "live.png", "legacy.png"):
+            rel = batch + name
+            self.write("work/characters/" + rel, b"synthetic approved image")
+            self.registry["files"][rel[:-4]] = dict(self.record, path=rel)
+        prefix = "work/characters/" + batch
+        self.registry["assets"] = {"bomi.scene": {"frames": [prefix + "live.png"]}}
+        self.save_registry()
+        self.write("work/characters/bomi/manifest.json",
+                   json.dumps({"frames": {"idle": ["stage2_20261108/scene/legacy.png"]}}).encode())
+        files = runtime.runtime_files(self.root)
+        self.assertNotIn(prefix + "old.png", files)
+        self.assertTrue((self.root / (prefix + "old.png")).is_file())
+        self.assertIn(prefix + "live.png", files)
+        self.assertIn(prefix + "legacy.png", files)
+        self.assertIn("work/characters/" + self.frame, files)
+        self.registry["assets"]["bomi.scene"]["frames"].append(prefix + "old.png")
+        self.save_registry()
+        self.assertIn(prefix + "old.png", runtime.runtime_files(self.root))
+
     def test_changed_or_missing_approved_frame_refuses_both_build_and_export(self):
         self.write("work/characters/" + self.frame, b"changed after approval")
         with self.assertRaisesRegex(ValueError, "approved character bytes changed"):

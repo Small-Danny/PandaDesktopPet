@@ -4,7 +4,7 @@
 
 #define MyAppName "Apink 熊貓桌面寵物 (PandaDesktopPet)"
 #define MyAppShortName "PandaDesktopPet"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.5"
 #define MyAppPublisher "PandaDesktopPet Project"
 #define MyAppExeName "PandaDesktopPet.exe"
 
@@ -58,8 +58,8 @@ en.UninstallShortcut=Uninstall PandaDesktopPet
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-; Bundle the entire PyInstaller one-folder distribution (keeps _internal\assets.pak intact, no loose art files)
-Source: "..\dist\PandaDesktopPet\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Bundle the entire PyInstaller one-folder distribution (keeps _internal\assets.pak intact, no loose art files, never ship developer_build.flag)
+Source: "..\dist\PandaDesktopPet\*"; DestDir: "{app}"; Excludes: "developer_build.flag,*\developer_build.flag"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Apink 熊貓桌面寵物 (PandaDesktopPet)"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

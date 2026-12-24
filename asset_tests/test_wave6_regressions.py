@@ -197,7 +197,8 @@ class Wave6Regressions(unittest.TestCase):
                 _ny_countdown_year=None, _ny_announced_minutes=set(), _ny_announced_secs=set(),
                 _new_year_celebrated_year=None, _new_year_celebrated=False, new_year_clock=None,
                 lang='en', runtime={'festival_welcome_seen':seen}, coord=SimpleNamespace(mode=GlobalMode.NORMAL),
-                dragging=False, _toast=Mock(), _start_new_year_clock=Mock(), _celebrate_new_year=Mock())
+                dragging=False, _auto_show_busy=lambda: False, _pet_is_visible=lambda: True,
+                _toast=Mock(), _start_new_year_clock=Mock(), _celebrate_new_year=Mock())
         pet = actor(dt.datetime(2026, 12, 31, 23, 30), {})
         for minute, second in ((30,0),(30,0),(59,10),(59,10),(59,20)):
             pet.calendar.clock.now = lambda m=minute,s=second: dt.datetime(2026,12,31,23,m,s)
@@ -208,7 +209,7 @@ class Wave6Regressions(unittest.TestCase):
         pet._start_new_year_clock.assert_called_once_with(30)
         pet.calendar.clock.now = lambda: dt.datetime(2027,1,1,0,0)
         PandaPet._check_new_year_countdown(pet)
-        pet._celebrate_new_year.assert_called_once_with(mark_welcome=True)
+        pet._celebrate_new_year.assert_called_once_with(mark_welcome=True, target_year=2027)
         with tempfile.TemporaryDirectory() as td:
             svc = PersistenceService(Path(td))
             svc.save(dict(DEFAULT_SETTINGS), dict(DEFAULT_RUNTIME, festival_welcome_seen={'new_year:2027':True}))

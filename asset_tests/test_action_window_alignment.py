@@ -20,6 +20,19 @@ from app.platform.win32 import WorkArea
 MEMBERS = ('chorong', 'bomi', 'eunji', 'namjoo', 'hayoung')
 
 
+from tests.plain_day import plain_day  # noqa: E402
+
+_PLAIN_DAY = plain_day()
+
+
+def setUpModule() -> None:
+    _PLAIN_DAY.start()
+
+
+def tearDownModule() -> None:
+    _PLAIN_DAY.stop()
+
+
 class ActionWindowAlignmentTest(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()

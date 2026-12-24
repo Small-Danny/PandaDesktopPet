@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 
+DEVELOPER_BUILD_FLAG = "developer_build.flag"
+
+
 def app_dir() -> Path:
     """Returns the writable directory where settings, logs, and user data reside.
     
@@ -18,17 +21,26 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def developer_build_flag_path() -> Path:
+    """Path to the optional sidecar flag file next to the frozen EXE."""
+    return app_dir() / DEVELOPER_BUILD_FLAG
+
+
 def is_developer_mode(settings=None) -> bool:
     """True when preview / debug menus should be shown.
 
     Running from source is developer mode; the packaged EXE is the end-user build and
-    hides them. PANDA_DEV=1/0 wins, then a boolean ``developer_mode`` in settings.json.
+    hides them unless ``developer_build.flag`` sits beside the EXE. Priority:
+    PANDA_DEV=1/0 -> frozen sidecar ``developer_build.flag`` -> boolean
+    ``developer_mode`` in settings.json -> ``not sys.frozen``.
     """
     override = os.environ.get("PANDA_DEV", "").strip().lower()
     if override in ("1", "true", "yes", "on"):
         return True
     if override in ("0", "false", "no", "off"):
         return False
+    if getattr(sys, "frozen", False) and developer_build_flag_path().is_file():
+        return True
     chosen = (settings or {}).get("developer_mode")
     if isinstance(chosen, bool):
         return chosen

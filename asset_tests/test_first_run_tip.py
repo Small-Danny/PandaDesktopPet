@@ -52,6 +52,8 @@ class FirstRunTipTest(unittest.TestCase):
         pet = self._pet()
         pet._check_first_run_onboarding()
         self.assertTrue(pet.settings["onboarding_prompted"])
+        self.assertNotIn("collection_tip", pet._loop_after)
+        self.assertEqual(pet.store.load()[1]["feature_tips_seen"], ["v104_collection"])
         self.assertNotIn("first_run_tip", pet._loop_after)
         pet.birthday_dialog.close()
         self.assertIn("first_run_tip", pet._loop_after)
@@ -64,6 +66,51 @@ class FirstRunTipTest(unittest.TestCase):
         pet.open_birthday_dialog()
         pet.birthday_dialog.close()
         self.assertNotIn("first_run_tip", pet._loop_after)
+
+    def test_upgrade_tip_is_recorded_only_when_shown(self):
+        from app.engine.contracts import Priority
+        pet = self._pet(onboarding_prompted=True)
+        self.assertIn("collection_tip", pet._loop_after)
+        pet.speech.clear()
+        with mock.patch.object(pet, "_auto_show_busy", return_value=False), \
+                mock.patch.object(pet, "_pet_is_visible", return_value=True) as visible, \
+                mock.patch.object(pet, "_toast", side_effect=[False, True]) as toast:
+            visible.return_value = False
+            pet._show_collection_tip()
+            visible.return_value = True
+            with mock.patch.object(pet, "standby_overlay", object()):
+                pet._show_collection_tip()
+            with mock.patch.object(pet, "birthday_dialog", object()):
+                pet._show_collection_tip()
+            with mock.patch.object(pet, "_auto_show_busy", return_value=True), \
+                    mock.patch.object(pet, "_schedule_once_after") as schedule:
+                pet._show_collection_tip()
+                schedule.assert_called_once()
+                schedule.call_args.args[-1]()
+                schedule.assert_called_once()
+            toast.assert_not_called()
+            pet._show_collection_tip()
+            self.assertEqual(pet.store.load()[1]["feature_tips_seen"], [])
+            pet._show_collection_tip()
+            pet._show_collection_tip()
+            self.assertEqual(toast.call_count, 2)
+            toast.assert_called_with(t("tip_new_collection", pet.lang), priority=Priority.SYSTEM,
+                                     duration_ms=9000, kind="collection.tip", on_click=pet.open_collection_panel)
+            self.assertEqual(pet.store.load()[1]["feature_tips_seen"], ["v104_collection"])
+
+    def test_tray_opens_collection_and_standby_receives_affinity(self):
+        with mock.patch("app.main.PandaSystemTray") as tray:
+            pet = self._pet(onboarding_prompted=True)
+        with mock.patch.object(pet, "open_collection_panel") as open_panel:
+            tray.call_args.kwargs["on_collection"]()
+            open_panel.assert_not_called()
+            pet.root.update()
+            open_panel.assert_called_once_with()
+        pet.runtime["cheer_passion"] = 9876
+        pet.runtime["progression"]["members"][pet.char_key] = dict(affinity=31, quotes=[], actions=[])
+        with mock.patch("app.main.PandaStandbyOverlay") as overlay:
+            pet.open_standby_screen()
+            self.assertEqual(overlay.call_args.kwargs["passion_points"], 31)
 
     def test_every_language_has_the_tip(self) -> None:
         for lang, table in LOCALES.items():

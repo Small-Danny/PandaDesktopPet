@@ -152,12 +152,14 @@ class NotifGuideWindow:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _e: self.close())
 
-        tk.Label(self.window, text=TITLE[self.lang], font=(font_family, 12, "bold"), fg=theme["primary"],
-                 bg=theme["soft_bg"]).pack(anchor="w", padx=16, pady=(12, 6))
+        self._title_label = tk.Label(self.window, text=TITLE[self.lang], font=(font_family, 12, "bold"), fg=theme["primary"],
+                                     bg=theme["soft_bg"])
+        self._title_label.pack(anchor="w", padx=16, pady=(12, 6))
         # Packed before the text so the button always keeps its row at the bottom.
-        tk.Button(self.window, text=CLOSE[self.lang], font=(font_family, 9, "bold"), fg="#ffffff",
-                  bg=theme["primary"], activebackground=theme["accent"], relief="flat", padx=18,
-                  command=self.close).pack(side="bottom", pady=10)
+        self._close_btn = tk.Button(self.window, text=CLOSE[self.lang], font=(font_family, 9, "bold"), fg="#ffffff",
+                                    bg=theme["primary"], activebackground=theme["accent"], relief="flat", padx=18,
+                                    command=self.close)
+        self._close_btn.pack(side="bottom", pady=10)
         body = tk.Frame(self.window, bg="#ffffff", highlightthickness=1, highlightbackground=theme["badge_border"])
         body.pack(fill="both", expand=True, padx=14)
         bar = tk.Scrollbar(body)
@@ -168,12 +170,33 @@ class NotifGuideWindow:
         bar.configure(command=self.text.yview)
         self.text.tag_configure("h", font=(font_family, 10, "bold"), foreground=theme["accent"],
                                 spacing1=12, spacing3=3)
+        self._populate_guide()
+        self.window.deiconify()
+        self.window.lift()
+
+    def _populate_guide(self) -> None:
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
         for heading, para in GUIDE[self.lang]:
             self.text.insert("end", heading + "\n", "h")
             self.text.insert("end", para + "\n")
         self.text.configure(state="disabled")
-        self.window.deiconify()
-        self.window.lift()
+
+    def set_language(self, lang: str) -> None:
+        """Dynamically switch guide title, button, and body text."""
+        target = lang if lang in GUIDE else "zh_TW"
+        if target == self.lang or self.closed:
+            return
+        self.lang = target
+        try:
+            if not self.window.winfo_exists():
+                return
+            self.window.title(TITLE[self.lang])
+            self._title_label.configure(text=TITLE[self.lang])
+            self._close_btn.configure(text=CLOSE[self.lang])
+            self._populate_guide()
+        except tk.TclError:
+            pass
 
     def lift(self) -> None:
         if not self.closed:

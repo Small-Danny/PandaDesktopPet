@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.i18n import t  # noqa: E402
-from app.paths import is_developer_mode  # noqa: E402
+from app.paths import DEVELOPER_BUILD_FLAG, is_developer_mode  # noqa: E402
 from app.pink_context_menu import build_pet_context_menu_items  # noqa: E402
 from app.standby import PandaStandbyOverlay  # noqa: E402
 from tests.test_pink_context_menu import _DummyPet  # noqa: E402
@@ -90,11 +90,14 @@ class DeveloperModeTest(unittest.TestCase):
         pet = _DummyPet(char_key="bomi")
         pet.developer_mode = True
         items = build_pet_context_menu_items(pet)
-        dev_row = next(item for item in items if item.tag_id == "row_dev")
+        tools_row = next(item for item in items if item.tag_id == "row_settings_tools")
+        dev_row = next(item for item in tools_row.submenu if item.tag_id == "row_dev")
         dev_labels = [item.label for item in dev_row.submenu if not item.is_separator]
         self.assertEqual(dev_labels[0], t("debug_panel", "zh_TW"))
         self.assertEqual(set(dev_labels), {t(key, "zh_TW") for key in DEV_ONLY_PREVIEW_KEYS if key != "dev_tools_menu"})
-        others = [item for item in items if item.tag_id != "row_dev"]
+        others = [item for item in items if item.tag_id != "row_settings_tools"] + [
+            item for item in tools_row.submenu if item.tag_id != "row_dev"
+        ]
         self.assertFalse(_labels(others) & set(dev_labels))       # signature moves / language stay lean
         self.assertEqual(items[-1].tag_id, "row_exit")
 
@@ -104,10 +107,31 @@ class DeveloperModeTest(unittest.TestCase):
         pet.settings = {"developer_mode": True}
         with mock.patch.dict(os.environ, {"PANDA_DEV": "0"}):
             items = build_pet_context_menu_items(pet)
+        tools_row = next(item for item in items if item.tag_id == "row_settings_tools")
         self.assertNotIn("row_dev", {item.tag_id for item in items})
+        self.assertNotIn("row_dev", {item.tag_id for item in tools_row.submenu})
         labels = _labels(items)
         for key in DEV_ONLY_PREVIEW_KEYS:
             self.assertNotIn(t(key, "zh_TW"), labels, key)
+
+    def test_release_artifacts_and_installer_exclude_developer_build_flag(self) -> None:
+        import zipfile
+
+        iss_path = ROOT / "installer" / "PandaDesktopPet.iss"
+        if iss_path.is_file():
+            iss_text = iss_path.read_text(encoding="utf-8")
+            self.assertIn(f'Excludes: "{DEVELOPER_BUILD_FLAG}', iss_text)
+
+        dist_dir = ROOT / "dist" / "PandaDesktopPet"
+        if dist_dir.is_dir():
+            hits = [p for p in dist_dir.rglob(DEVELOPER_BUILD_FLAG) if p.exists()]
+            self.assertEqual(hits, [], f"release dir must not contain {DEVELOPER_BUILD_FLAG}: {hits}")
+
+        zip_path = ROOT / "dist" / "PandaDesktopPet-portable.zip"
+        if zip_path.is_file():
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                flagged = [name for name in zf.namelist() if Path(name).name.lower() == DEVELOPER_BUILD_FLAG]
+            self.assertEqual(flagged, [], f"release portable zip must not contain {DEVELOPER_BUILD_FLAG}: {flagged}")
 
 
 class LauncherBatchTest(unittest.TestCase):

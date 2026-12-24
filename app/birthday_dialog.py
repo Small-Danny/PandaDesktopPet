@@ -11,6 +11,7 @@ import tkinter as tk
 from typing import Callable, Optional
 
 from app.bubble import _draw_round_rect
+from app.i18n import get_default_nickname, is_default_nickname
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea, scale_canvas, ui_scale
 from app.status_card import MEMBER_THEMES
 
@@ -69,8 +70,8 @@ def read_birthday(value: object) -> Optional[tuple[int, int]]:
         return None
 
 
-def clean_nickname(value: str) -> str:
-    return (value or "").strip()[:NICKNAME_MAX] or DEFAULT_NICKNAME
+def clean_nickname(value: str, lang: str = "zh_TW") -> str:
+    return (value or "").strip()[:NICKNAME_MAX] or get_default_nickname(lang)
 
 
 class BirthdayDialog:
@@ -89,9 +90,10 @@ class BirthdayDialog:
         self.parent = parent
         self.on_close = on_close
         self.current = current
-        self.nickname_val = nickname
-        self.on_save = on_save
         self.lang = lang
+        resolved_nick = get_default_nickname(lang) if is_default_nickname(nickname) else nickname
+        self.nickname_val = resolved_nick
+        self.on_save = on_save
         self.member_key = member_key
         self.theme = MEMBER_THEMES.get(member_key, MEMBER_THEMES["chorong"])
         self.tx = TEXT.get(lang, TEXT["zh_TW"])
@@ -142,7 +144,7 @@ class BirthdayDialog:
         self.win.bind("<Escape>", lambda _e: self.close())
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 
-        self._render_dialog(current=current, nickname=nickname)
+        self._render_dialog(current=current, nickname=resolved_nick)
 
         self.win.update_idletasks()
         try:
@@ -321,8 +323,9 @@ class BirthdayDialog:
         """Dynamically re-renders the dialog theme preserving user-entered inputs."""
         cur_m = self.month.get() if hasattr(self, "month") and self.month else "1"
         cur_d = self.day.get() if hasattr(self, "day") and self.day else "1"
-        cur_nick = self.nickname.get() if hasattr(self, "nickname") and self.nickname else DEFAULT_NICKNAME
+        cur_nick = self.nickname.get() if hasattr(self, "nickname") and self.nickname else get_default_nickname(self.lang)
         cur_err = self.error.cget("text") if hasattr(self, "error") and self.error else ""
+        old_invalid = self.tx.get("invalid", "")
 
         self.member_key = member_key
         self.theme = MEMBER_THEMES.get(member_key, MEMBER_THEMES["chorong"])
@@ -330,6 +333,10 @@ class BirthdayDialog:
             self.lang = lang
         self.tx = TEXT.get(self.lang, TEXT["zh_TW"])
         self.win.title(self.tx["title"])
+        if is_default_nickname(cur_nick):
+            cur_nick = get_default_nickname(self.lang)
+        if cur_err and cur_err == old_invalid:
+            cur_err = self.tx["invalid"]
 
         try:
             m_val = int(str(cur_m).strip())
@@ -419,12 +426,12 @@ class BirthdayDialog:
         except ValueError:
             self.error.configure(text=self.tx["invalid"])
             return
-        nickname = clean_nickname(self.nickname.get())
+        nickname = clean_nickname(self.nickname.get(), self.lang)
         self.close()
         self.on_save(m, d, nickname)
 
     def clear(self) -> None:
-        nickname = clean_nickname(self.nickname.get())
+        nickname = clean_nickname(self.nickname.get(), self.lang)
         self.close()
         self.on_save(None, None, nickname)
 

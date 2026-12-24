@@ -54,12 +54,15 @@ def test_storage_split_and_legacy_migration(_os_idle) -> None:
     print("[PASS] legacy settings migrated; settings/runtime saved separately.")
 
 
+# A new profile celebrates its first collected action with a SYSTEM bubble; not the subject here.
+@mock.patch("app.main.progression.milestone", return_value=None)
 @mock.patch("app.main.get_system_idle_seconds", return_value=0.0)
-def test_calendar_birthday_and_standby(_os_idle) -> None:
+def test_calendar_birthday_and_standby(_os_idle, _milestone) -> None:
     pet = _fresh_pet(Path(tempfile.mkdtemp(prefix="panda_cal_")))
     try:
         pet.window.update()
         pet.calendar.enable_hourly_chime = False
+        pet.mode = "manual"   # the shifted dates would also hand over to that weekday's member
 
         # Birthday: L3 soft preempt -> starts on frame boundary -> bubble in sync.
         pet.clock.set_target_date(2027, 3, 3, hour=12)

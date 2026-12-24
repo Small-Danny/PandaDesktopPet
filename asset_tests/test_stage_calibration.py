@@ -15,7 +15,7 @@ class RuntimeCalibrationTest(unittest.TestCase):
         for action in ("special_taekwondo", "daily_surprise", "winter_cocoa"):
             self.assertIn(f"bomi.{action}", FACE_WIDTHS)
             self.assertGreater(action_scale("bomi", action), 1.0)
-        excluded = {"chorong.daily_cat_cuddle", "namjoo.scene_flamingo", "eunji.fortune_love_reading"}
+        excluded = {"namjoo.scene_flamingo", "eunji.fortune_love_reading"}
         self.assertTrue(excluded.isdisjoint(FACE_WIDTHS))
         self.assertFalse(any(key.split(".", 1)[1].startswith(("feed_", "christmas_gift"))
                              for key in FACE_WIDTHS))

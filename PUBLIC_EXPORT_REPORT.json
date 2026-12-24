@@ -21,7 +21,7 @@
     {
       "path": "ASSETS-LICENSE.md",
       "source_path": "ASSETS-LICENSE.md",
-      "sha256": "a7526e3b51dabe351d40c11953504a2c545e81e300c6ed30b9014876aa8bb8a7"
+      "sha256": "08a0f1814c782127906a957095b2fbe2566648371c8918e1c1ca048141bea4b3"
     },
     {
       "path": "LICENSE",
@@ -41,7 +41,7 @@
     {
       "path": "README.md",
       "source_path": "README.md",
-      "sha256": "73dc1b39d727c0e9350e2d7d2d9627920ca7dc5a3d6847d375466ed64a5d1df0"
+      "sha256": "e9bad1c29bdfa473de72dff1245200f062e1662cf573bf596d33b1962f20298c"
     },
     {
       "path": "README_PORTABLE.txt",
@@ -51,17 +51,22 @@
     {
       "path": "app/action_cache.py",
       "source_path": "app/action_cache.py",
-      "sha256": "d96f72a048c6ba472c855d4bf9e8663ba7c12219fa04d15314d531fb79fc5f5e"
+      "sha256": "7d9de0fec2366805448bc65739568ae8b90c5a3f8d2dfba9d6e2ffe8d44c6e43"
     },
     {
       "path": "app/action_frames.py",
       "source_path": "app/action_frames.py",
-      "sha256": "bc0f81b248df405c7bcdcbb2abdc3d23733dfccb691d12cd43c49ce07fcd8dc6"
+      "sha256": "74ee346a5f79518359bb6483da1cb0b437245422a5ae6e0d211f98b6cefe8b3a"
     },
     {
       "path": "app/anniversary_scene.py",
       "source_path": "app/anniversary_scene.py",
       "sha256": "0a73c72d33e57040814ba3024abce7981c38e69979fe3a9adec5271bc7c502f3"
+    },
+    {
+      "path": "app/apink_catalog.py",
+      "source_path": "app/apink_catalog.py",
+      "sha256": "acca12cabf9609c4aebb2d0b21ecfc2b9f9ece7f14480afff7b515bfe6d6a00e"
     },
     {
       "path": "app/asset_images.py",
@@ -71,12 +76,12 @@
     {
       "path": "app/birthday_dialog.py",
       "source_path": "app/birthday_dialog.py",
-      "sha256": "e93eecc31523273fd74979f9830f20bb0348ab92f34d4de41ae8c23c461556a0"
+      "sha256": "bb70890e2c37352fa8d0b3e3f7e1b2a34cb11dea4de8376fb85f8b65cab6042e"
     },
     {
       "path": "app/bubble.py",
       "source_path": "app/bubble.py",
-      "sha256": "e6255e87cc17116f3ffc654306b43463db356fde558b28a5638d4ca82ef568ca"
+      "sha256": "2820f40f4307c478ad0ecdda6219d87ae9c0eb24121b7af6b15d755883611ae5"
     },
     {
       "path": "app/bubble_art.py",
@@ -86,7 +91,7 @@
     {
       "path": "app/bubble_layout.py",
       "source_path": "app/bubble_layout.py",
-      "sha256": "c79e7c02e899de35b3832105026a4c38522057645a2e98cf801b9080e96e23ec"
+      "sha256": "4c69c5a7b55e9afb0d37b48c2d232ce1b9d14e98a7ce8d11aff3993d9f2feb6a"
     },
     {
       "path": "app/bubble_themes.py",
@@ -99,6 +104,11 @@
       "sha256": "74282e89b7fbe5577cf92a3131dd8e509ae286d511e9cc517d085ed843b5f1a5"
     },
     {
+      "path": "app/collection_panel.py",
+      "source_path": "app/collection_panel.py",
+      "sha256": "7968327a6f8d0db001dad32f138af0d487b0bdf6c231fa54963f04cc15a9ef77"
+    },
+    {
       "path": "app/cursor_manager.py",
       "source_path": "app/cursor_manager.py",
       "sha256": "0e8aff7bdb8a8d55183c60fbd78d94b3091fe7bfd0aa839c3a8e22227950c43b"
@@ -106,12 +116,12 @@
     {
       "path": "app/daily_actions.py",
       "source_path": "app/daily_actions.py",
-      "sha256": "1bb1768ffc753afe40da2e64150b868218698cc0fac21bac520229ca4951aea1"
+      "sha256": "c5d083cbf56f5b0218615c79580131ccecbc2b5cb809d4c64a6879cee94b4681"
     },
     {
       "path": "app/desktop_warmup.py",
       "source_path": "app/desktop_warmup.py",
-      "sha256": "2b235a45b0fbd6c73e6955594c68bc9bd67e90d04a3b647403862fdfd1234b24"
+      "sha256": "8a8853d5baa9d61ff08c1112fe639a9266c9c66f113908690f98633bb3cd2da9"
     },
     {
       "path": "app/dome_stage.py",
@@ -136,7 +146,7 @@
     {
       "path": "app/engine/calendar.py",
       "source_path": "app/engine/calendar.py",
-      "sha256": "5ad47943f0bc7799fa7bad640ce48840489b9ea1efa9a390df30b02579f371d7"
+      "sha256": "dc6e52e5ed9a6aaa88be93ba8d4cb88c3fe180f7e5515ef50742c0eb198565b1"
     },
     {
       "path": "app/engine/cameo.py",
@@ -151,12 +161,17 @@
     {
       "path": "app/engine/coordinator.py",
       "source_path": "app/engine/coordinator.py",
-      "sha256": "72060b60d2b0c8d02677d1750d50574e162a25cf2cc8039975a52b68794e5f80"
+      "sha256": "aa98bdb91dced95258b6c1aaa4d385db8026d3c913531c50670946b72a7cda0e"
+    },
+    {
+      "path": "app/engine/progression.py",
+      "source_path": "app/engine/progression.py",
+      "sha256": "c6da9e300e8e61b7f53d02c74df5cbac342e1cf7d372b676230c77c6ce4ed122"
     },
     {
       "path": "app/engine/speech_queue.py",
       "source_path": "app/engine/speech_queue.py",
-      "sha256": "bb0cd3469b0fa416213f424dd274557ce923066373c4c3bba8ccb52e61116d04"
+      "sha256": "1b1e48a27af55f137679d1e966972c0b35748434b64b5bc5511464f9b46b51ac"
     },
     {
       "path": "app/festival_greetings.py",
@@ -176,7 +191,7 @@
     {
       "path": "app/foods.py",
       "source_path": "app/foods.py",
-      "sha256": "9873ad284f7c7e08ef0db4b6fd8d7d4b5cc40e8f258834f92d9064262d8feebf"
+      "sha256": "7e5f8aaa24b653c56d86d5e2d134674f228742ee86496293a32a88cd0bd563bc"
     },
     {
       "path": "app/fortune_cards.py",
@@ -191,12 +206,12 @@
     {
       "path": "app/fortune_room.py",
       "source_path": "app/fortune_room.py",
-      "sha256": "45b8e18d35e81721d492d803bfdcb72228df6bd342ef2a0c3564bd73b602404c"
+      "sha256": "e1d065d2dedd6317e408947dbcfe26435962fedaa37ac2319ba3166082483f0b"
     },
     {
       "path": "app/group_celebration.py",
       "source_path": "app/group_celebration.py",
-      "sha256": "1f14dcc7f56666266a1f4d174fadf73d1689579dad7f00bfb1cddfb3f9d5e9ff"
+      "sha256": "98fe7408c18e836ba9910933ec09abbef41019f8b6676b78fa9c188066a8d463"
     },
     {
       "path": "app/hotkey.py",
@@ -206,12 +221,12 @@
     {
       "path": "app/i18n.py",
       "source_path": "app/i18n.py",
-      "sha256": "c752275c45546583f9f2e0638c3fe7a5d11d05f498aab591e5c4156004a22f45"
+      "sha256": "c34c183dccc4afc55b6a7559690137e4917d5ce929555c8f2c63d8dc409c91cd"
     },
     {
       "path": "app/main.py",
       "source_path": "app/main.py",
-      "sha256": "2dd4b4a214b0a8567f5404f08f09499e1c55e8b68c5471322264ec1f5f95ca6d"
+      "sha256": "7dca624d6a4286fc338cc8bf8edf6dee60d139b247f59292ac6bd96750ad2fba"
     },
     {
       "path": "app/new_year_countdown.py",
@@ -221,7 +236,7 @@
     {
       "path": "app/notif_guide.py",
       "source_path": "app/notif_guide.py",
-      "sha256": "f8fd0e3fe300220c62104c9a5b5cdc3f5b2214d6815763d0ed3ccbb52e958618"
+      "sha256": "85d4e3fdee50b6bc7ba5b081ae9ba7b2786424a03582b39905f849969ce464eb"
     },
     {
       "path": "app/notifications.py",
@@ -229,19 +244,24 @@
       "sha256": "6e61dc9d4d06a1a679b7e5d473d12bbf51cdeeebe8600f2ce5b1f7415df1532b"
     },
     {
+      "path": "app/official_mv_links.py",
+      "source_path": "app/official_mv_links.py",
+      "sha256": "7d72e06fb3090e42a26b55aeffe328591b08e0c6d4f1561ccf7a055a6f033ee4"
+    },
+    {
       "path": "app/paths.py",
       "source_path": "app/paths.py",
-      "sha256": "ffd3d23b81968e51f53beb82c9435e7939a0e8842725b455ee6eab166e36273a"
+      "sha256": "d28f5097d0ec887a10e2ef54ec6ccbf4f4992eb89c8d9e4bf6258a67b7714919"
     },
     {
       "path": "app/personalities.py",
       "source_path": "app/personalities.py",
-      "sha256": "aa961e69e39f0d1421b8f7eb4bc62944a7170fde38cc139e2127fab70d439546"
+      "sha256": "9666d154a5c319ab2532842b7f48938878bc25f5075330bc80039ba455e6124d"
     },
     {
       "path": "app/pink_context_menu.py",
       "source_path": "app/pink_context_menu.py",
-      "sha256": "452b3a00f2c977e80016f78bc73ef66769adf9328f131cbc8779f3bb82b32f82"
+      "sha256": "aafaae6c98d791b9d89854f63304a99a490d973a712d8a13e95957c7c9838dd9"
     },
     {
       "path": "app/platform/__init__.py",
@@ -261,37 +281,42 @@
     {
       "path": "app/profile_card.py",
       "source_path": "app/profile_card.py",
-      "sha256": "7e1100d69319c0079c9cf8a2cbd69d7db432ea33cad2eb7e8d04d969b2d57c64"
+      "sha256": "c58faf41b8916c36f5cab23613274b37649298cd9c9e4bc4b1fdb1cafb80f461"
     },
     {
       "path": "app/resource_store.py",
       "source_path": "app/resource_store.py",
-      "sha256": "d55844b04ce40156a9bc2bc4f38eb782753135cae24088a39b237c46240a85b4"
+      "sha256": "e1c85619b98e230c9db6f09ef01fb36d9437486502a98cfa9bd9f35522c05913"
     },
     {
       "path": "app/settings_panel.py",
       "source_path": "app/settings_panel.py",
-      "sha256": "5e7384dfbe5431829376bb55baabbc72e4edc4d7aeab0bc1e1ed28831038cb45"
+      "sha256": "2b6cbd7f791eb03778fd6b22adfab4d6116e05f65c7a93018e5e1e738fa2c93d"
+    },
+    {
+      "path": "app/song_timeline.py",
+      "source_path": "app/song_timeline.py",
+      "sha256": "74a0c0309a6b22c837ad2075f96a4bc8556707885342f2156ac8813c16e74c39"
     },
     {
       "path": "app/sprite_polish.py",
       "source_path": "app/sprite_polish.py",
-      "sha256": "825517c7bd5a9a72aaa7ae311318254d3b8380ffd0ab5e4856072792c2579ba7"
+      "sha256": "d3156a7302b0648f31cc5b05ccfed7afc9ad8a4d6573e6a49ba191d1cd22fc98"
     },
     {
       "path": "app/sprites.py",
       "source_path": "app/sprites.py",
-      "sha256": "897a359b945454256acec16cee681c654167db7f8bb4c11e34e59ade0f85dbb0"
+      "sha256": "3f7e8a14d58366ff7404bf8bea4ca9ca373bcf482bb72844db138147227c3197"
     },
     {
       "path": "app/standby.py",
       "source_path": "app/standby.py",
-      "sha256": "bd78847d394aa95e5c53f418a634b17bfb0522ba9d4bb9693179a49e5a8690da"
+      "sha256": "c053ec91640b6eff2fbe96fef9002ac525a8ba116cf808ce674bf5f0d6a9e24a"
     },
     {
       "path": "app/status_card.py",
       "source_path": "app/status_card.py",
-      "sha256": "05c326508ad7a8fce18ec02c97bea575d680ed0344a525e38a2340ce804708e5"
+      "sha256": "5ea208b1addb7e2d53352af0f0af059693ec0327014f0f2a2dcad2576491c405"
     },
     {
       "path": "app/storage/__init__.py",
@@ -301,7 +326,7 @@
     {
       "path": "app/storage/settings.py",
       "source_path": "app/storage/settings.py",
-      "sha256": "c9781726f298356853296cf4c6b3a17387d0e94689d3c9ef1d464f4628d5c0d1"
+      "sha256": "4a5d1121f4350405343d82400eaf5bf503cd819a5fa8cf0045e2af72d561ec4c"
     },
     {
       "path": "app/tools/__init__.py",
@@ -311,17 +336,17 @@
     {
       "path": "app/tools/debug_panel.py",
       "source_path": "app/tools/debug_panel.py",
-      "sha256": "01b9ead0ca936c01b0a7c6f32a260881fc8460ac9b73e3d2e4111b449e2b3a0f"
+      "sha256": "28e30304cf5dfa54d5f2de13ce1d3ad075fe293b6e97bae68d827ae3967f69dc"
     },
     {
       "path": "app/tray.py",
       "source_path": "app/tray.py",
-      "sha256": "327bbd9f4f6954e5006456fd6ef7fa190d9cba76e42e1c74245d825ffbf5b0ec"
+      "sha256": "f83195418465fe45d7589567c9e278ef32e0b8a00ad92a032e55bbc52f7bea39"
     },
     {
       "path": "app/visual_calibration.py",
       "source_path": "app/visual_calibration.py",
-      "sha256": "711112b5376277444c8056192d1f23b75b3b1e3a880a3eeefdaeac9989fc5bea"
+      "sha256": "94d4e2ca515ad029095efdb4b40765a80c910baf28af2a25b6cd4f6e9e55c727"
     },
     {
       "path": "build_exe.bat",
@@ -356,7 +381,7 @@
     {
       "path": "installer/PandaDesktopPet.iss",
       "source_path": "installer/PandaDesktopPet.iss",
-      "sha256": "4189c7e9118fda1c76886d745cc34e22d18c6eedded7e54f0cab647715266ebd"
+      "sha256": "20416cebda5f6d925dde424a3559dd8458f59bd4ac1c349e82830d13ab27308a"
     },
     {
       "path": "requirements-build.txt",
@@ -384,6 +409,16 @@
       "sha256": "fd49e60822688e06a7abccb9bcf6fd31a5883d86c01a0ead4c9dbfc8e0aaa3d1"
     },
     {
+      "path": "tests/plain_day.py",
+      "source_path": "tests/plain_day.py",
+      "sha256": "fdfe161df1b61144280df2fe2753a21419511debd2569711f815aee38eaa4ce0"
+    },
+    {
+      "path": "tests/quote_ids.json",
+      "source_path": "tests/quote_ids.json",
+      "sha256": "27881e8a0ef72d1f74007f4b83ce5390f266e7bfa347ad6e3cae036d9bad2164"
+    },
+    {
       "path": "asset_tests/test_9slice_audit.py",
       "source_path": "tests/test_9slice_audit.py",
       "sha256": "60e4d68fcb6ab1c739c4e01bbe473cb4e83cf6346bfca4660657d133c00efe5d"
@@ -396,7 +431,7 @@
     {
       "path": "asset_tests/test_action_window_alignment.py",
       "source_path": "tests/test_action_window_alignment.py",
-      "sha256": "f8fbd763c43d50682faf80c9b9ef6f306aa426ede76dd9dea9a1c4abc98afb5e"
+      "sha256": "2bba385a4bc659faa084b27801ffd9cb54d0545f8d6495aaf6975f9a3457a214"
     },
     {
       "path": "asset_tests/test_all_members_food_animation_matrix.py",
@@ -416,17 +451,22 @@
     {
       "path": "asset_tests/test_async_sprite_preparation.py",
       "source_path": "tests/test_async_sprite_preparation.py",
-      "sha256": "b05443f6b9bb9828f793212fbe6984146a16728482bb3f582dc5d775c5cbbb76"
+      "sha256": "5c3e50433da07179d064d4ab3327aafba6338e6d29a7d23f66bcb16959fd1ced"
     },
     {
       "path": "tests/test_auto_schedule_rollover.py",
       "source_path": "tests/test_auto_schedule_rollover.py",
-      "sha256": "f15078861197aeeec699e7fb1c969a8e16b373315235970e40e3ddf10ac2ecf2"
+      "sha256": "385e2b020e39fb0aa90260267236bb38b2b3915f01ad952f92b70f0149a96de1"
+    },
+    {
+      "path": "asset_tests/test_batch_b_new_assets.py",
+      "source_path": "tests/test_batch_b_new_assets.py",
+      "sha256": "dc407ec22a9e83f00e8a8793d90669a57c7f7f00d8256a458523cfe1a50e25a5"
     },
     {
       "path": "asset_tests/test_birthday_dialog.py",
       "source_path": "tests/test_birthday_dialog.py",
-      "sha256": "564ae1fe9655d26f2565ff4b408453c0d5d1e92cb69951928fe7f1b1bf347c23"
+      "sha256": "6ac21b19be6111b27cb19c3c2d995fdcb54b3fe2258b49fb684500bb699f4e68"
     },
     {
       "path": "workshop_tests/test_bubble_asset_preparation.py",
@@ -441,17 +481,17 @@
     {
       "path": "asset_tests/test_bubble_food_perf.py",
       "source_path": "tests/test_bubble_food_perf.py",
-      "sha256": "c4190896f864b675c6696fd984e6bd50214617739a05875b09c2244ab12dd39c"
+      "sha256": "88070d72bb2780781d9f3507e549522dec11c2915ee6a277a6f860f4c42c9d97"
     },
     {
       "path": "tests/test_bubble_layout.py",
       "source_path": "tests/test_bubble_layout.py",
-      "sha256": "7047bcae9e69a8c42c3abe7eb9db11a990b557e49c0629cd5182f55937a5382d"
+      "sha256": "edd4bf294f704dbbe65e72e1b4bfe7d12f7c72929207d96f666d3a8e5c3a6bfe"
     },
     {
       "path": "asset_tests/test_bubble_rendering.py",
       "source_path": "tests/test_bubble_rendering.py",
-      "sha256": "9e2018382544fe05a34ab9839b6bf1290e1948e636a4ae0ab3212265e3561bce"
+      "sha256": "0167a760140d8835a0a64b58710e4ce25fc483be42645ccae7f4e5f8595b5001"
     },
     {
       "path": "tests/test_bubble_themes.py",
@@ -466,22 +506,22 @@
     {
       "path": "asset_tests/test_c2_integration.py",
       "source_path": "tests/test_c2_integration.py",
-      "sha256": "be74495f95c75d5c62fbb19c75b4ca59eddfd6d7fe13a8d2ed2c359c41fe026f"
+      "sha256": "bdfef2385159f3c2b2ec611d25037a97834baa839b39f6c22bcf6213eeee0915"
     },
     {
       "path": "asset_tests/test_c2b_integration.py",
       "source_path": "tests/test_c2b_integration.py",
-      "sha256": "a87a5f9e008a74b1bbac2cd8dc03b918261538644e2b7dc24b9c1dfd14a77741"
+      "sha256": "73e258531f231c93e501c5a1fc1c538a438b64f02c69b770f8feab2d42daf1db"
     },
     {
       "path": "asset_tests/test_c4_integration.py",
       "source_path": "tests/test_c4_integration.py",
-      "sha256": "c768484203b0befeccc5677cc1a75a3a67da936546704b3cacbcb884c35ff754"
+      "sha256": "813464c2f9bc0663f0c557d284ef50334b6b8cf0535603d4140bd651309016f1"
     },
     {
       "path": "asset_tests/test_c5_integration.py",
       "source_path": "tests/test_c5_integration.py",
-      "sha256": "cbc2d721444414965aab8b5410cdb6acdaa6a7ce12133b41b3134e006805606a"
+      "sha256": "fd066dad953ec4d218891c8894fd4679c4d2e0ceea34e85934a6477b03e5743d"
     },
     {
       "path": "tests/test_calendar.py",
@@ -499,9 +539,14 @@
       "sha256": "0787fec3eb075666a6fded072e4c6dcac870b20a45f2d89b481d5ed732d1c606"
     },
     {
+      "path": "asset_tests/test_collection_panel.py",
+      "source_path": "tests/test_collection_panel.py",
+      "sha256": "a5340d6ba330ffa882ce4ce135d9353164b13c9ca19945b9ce176efc8b900e03"
+    },
+    {
       "path": "tests/test_coordinator.py",
       "source_path": "tests/test_coordinator.py",
-      "sha256": "a014ab2b295b0329a5af14d5c5ae43f246d1cd1147ad0e3041ccc0ae9a227c40"
+      "sha256": "a1203e1994ed19002da38bce92b9804e0c548b1cede332a7a36e5485906f7f03"
     },
     {
       "path": "asset_tests/test_cursor_manager.py",
@@ -511,12 +556,17 @@
     {
       "path": "asset_tests/test_daily_actions.py",
       "source_path": "tests/test_daily_actions.py",
-      "sha256": "59ffc59c6df5b968571eaaff73b6515f1277bbebd5d0fbad404861c8c8664015"
+      "sha256": "183bda12c7e0208f33f4ff0a1a68cb136b6d1cb3441a1f657d2a944ecb61b676"
     },
     {
       "path": "asset_tests/test_debug_platform_integration.py",
       "source_path": "tests/test_debug_platform_integration.py",
-      "sha256": "4d3068545af87c1175d4cf87060f9cbd712d669607c8d089bfdf33a135b5632a"
+      "sha256": "9a53c044b0a8f0a1dcde6f61724aaa800f9ed5a07032ad66d39e34303c464536"
+    },
+    {
+      "path": "asset_tests/test_developer_build_flag.py",
+      "source_path": "tests/test_developer_build_flag.py",
+      "sha256": "f84cefd6fcbc72b6af0efabb656052168b23b7ee5783ceba6fa3c9aa0486daa6"
     },
     {
       "path": "asset_tests/test_disappearing_panda_fix.py",
@@ -531,12 +581,12 @@
     {
       "path": "asset_tests/test_dome_scenes.py",
       "source_path": "tests/test_dome_scenes.py",
-      "sha256": "925f6ee72378b1508d53734ace9e2ba1f869abd5693231d082f6aeee0500190d"
+      "sha256": "e053d420b51155336162c2df32c5683950c6a046b3cd0fe94d9a01359d734670"
     },
     {
       "path": "asset_tests/test_enduser_build.py",
       "source_path": "tests/test_enduser_build.py",
-      "sha256": "7506bb404051e4f6032878f11448e26f89fc74815fa302f533c1a5ac20fe5cb5"
+      "sha256": "545f9a731282d93433a2962f9de510cb5c0fc196b503a422e796b15bfe30a760"
     },
     {
       "path": "asset_tests/test_eunji_boxing_mole.py",
@@ -559,14 +609,24 @@
       "sha256": "40dbadee81de92bf55a7a72f79a5ca48368f860a8684080cc0b415e9b5fd5086"
     },
     {
+      "path": "asset_tests/test_festival_startup.py",
+      "source_path": "tests/test_festival_startup.py",
+      "sha256": "8c4b22a9c4cf0c3dd1d29758ec6632abdf0e01cc4f8577e98b63c154a0136622"
+    },
+    {
+      "path": "asset_tests/test_festival_worker.py",
+      "source_path": "tests/test_festival_worker.py",
+      "sha256": "449015769ba0f49547ea03278f7844e358ca5a2f0f4cd79487f3addd01cfc4b6"
+    },
+    {
       "path": "asset_tests/test_first_run_tip.py",
       "source_path": "tests/test_first_run_tip.py",
-      "sha256": "ba05b1685f63a8f3993f442070eb51ad15141802cffe7f9422b89c8836c6df00"
+      "sha256": "2969d427396df9d20963a86283a3862a17dd9955b9576de71a90c8a1829f5ba3"
     },
     {
       "path": "asset_tests/test_food_expansion.py",
       "source_path": "tests/test_food_expansion.py",
-      "sha256": "180e70685664f3c3fbef712751d019ca61c72f4150df936d4ac0909fbbe76e53"
+      "sha256": "5daad58ee8a3d5c23122c28aa3b0c6a10887306c3094649e3da4d82df6e010b6"
     },
     {
       "path": "tests/test_food_icon_staging.py",
@@ -599,14 +659,14 @@
       "sha256": "67d1d407d55dd30cde4935eb66466f9e457f08bddb6d45ca332c66a6e9bfb664"
     },
     {
-      "path": "tests/test_fortune_reading.py",
+      "path": "asset_tests/test_fortune_reading.py",
       "source_path": "tests/test_fortune_reading.py",
-      "sha256": "f97a5a730a36def84a3a75dfb49d9d16e99d3accd37837c99a750e2e6f18489c"
+      "sha256": "34d15615a8615e6c7806f810863c92b209969da3610fb9c1dc49ab2d74aeccc6"
     },
     {
       "path": "asset_tests/test_fortune_room.py",
       "source_path": "tests/test_fortune_room.py",
-      "sha256": "5a9cfaf4901c79f172619d5800c26f5908b1469df2ca16883be79dbfedfe41cb"
+      "sha256": "bd5df8c1aa22f5eb2bd06dbf8fae06cf77dc88292088e82c2c6a9f1f39f6d477"
     },
     {
       "path": "asset_tests/test_fortune_theater_cache_key.py",
@@ -616,7 +676,7 @@
     {
       "path": "asset_tests/test_high_dpi_ui_scaling.py",
       "source_path": "tests/test_high_dpi_ui_scaling.py",
-      "sha256": "5bfacfa02583e0a87b0ceb5123b39bea66fae29ccfe4e74d5a23595614cbf666"
+      "sha256": "a42e71fc0dbbc585135a7d272fbf9f94a9bb17f6df6474593154e171f0281916"
     },
     {
       "path": "asset_tests/test_holiday_previews_and_standby_modes.py",
@@ -631,47 +691,67 @@
     {
       "path": "asset_tests/test_i18n_language_switch.py",
       "source_path": "tests/test_i18n_language_switch.py",
-      "sha256": "76b37f46507406bf4ee847fc40836a6e2a988a5fd190538c8710a0526e698d65"
+      "sha256": "cf74cfc5786ff54d5e5748c8c7f062ad6d57d8526d84c89bce8d8e60bd77a503"
     },
     {
       "path": "asset_tests/test_layered_pet_integration.py",
       "source_path": "tests/test_layered_pet_integration.py",
-      "sha256": "3efc84890d7830a9a1f8ca18cf97fb691cb09b2da008d0091dd160aea718812b"
+      "sha256": "aee40ddb2f6a8922c601f4415399412e83dc86793b2d7a9ae3bbe1fc0de9cb31"
     },
     {
       "path": "tests/test_layered_surface.py",
       "source_path": "tests/test_layered_surface.py",
-      "sha256": "a8313c63a581b0cc11ba4f5673d56369fa1060d51553f218f358b64c30740e98"
+      "sha256": "318aaa487c50ed5623edf00cc577c361aa9b0233d941e9b52961fab19e9de351"
     },
     {
       "path": "asset_tests/test_long_notification_bubble.py",
       "source_path": "tests/test_long_notification_bubble.py",
-      "sha256": "af60e9bba4e466a2a24aa2d86cb0077316632690084ce82b1c2d2463559e810b"
+      "sha256": "852edf8cee8778924bdbe2d31a465765ae545233a8192f32e3faeed5cf5b27f1"
+    },
+    {
+      "path": "asset_tests/test_member_switch_isolation.py",
+      "source_path": "tests/test_member_switch_isolation.py",
+      "sha256": "1121a731e15eedcfbb376dd8e40ffbe1754973c0e75faf97791def2ccec4b4ea"
     },
     {
       "path": "asset_tests/test_notification_queue.py",
       "source_path": "tests/test_notification_queue.py",
-      "sha256": "ef7aabb5c0c5f12df673df3d57796767403b225b43535b19205bd54e23e4dcea"
+      "sha256": "b008e47a4db9ec8d04cc351713c3d33fe337dc6b9492348d2050b64b7d23fcc6"
+    },
+    {
+      "path": "tests/test_official_mv_links.py",
+      "source_path": "tests/test_official_mv_links.py",
+      "sha256": "ef86eb65a1c2b676a7db89eb1b95dd8bf889dd7a4d19bced36651a54f76ca54f"
     },
     {
       "path": "tests/test_persistence_service.py",
       "source_path": "tests/test_persistence_service.py",
-      "sha256": "344f14f506ac08dba285d859b8e7a282a0d68c7f139b20e4716965f690f67909"
+      "sha256": "4aae82e49f9f1cad1a893b7f7faeeb0767ecdace976b252b5e35d9b5194a5671"
+    },
+    {
+      "path": "asset_tests/test_pet_animations.py",
+      "source_path": "tests/test_pet_animations.py",
+      "sha256": "5233db31cbb30bc04a91dd785503c55c5a15d53249486c250ee7318d8d05c81f"
     },
     {
       "path": "asset_tests/test_pet_lifecycle.py",
       "source_path": "tests/test_pet_lifecycle.py",
-      "sha256": "2c005d5b19c4406e5ca80ef5736f27f6197a0b710cfb29099a753fb39d1f208b"
+      "sha256": "ad7fee5cf396406e88fbdaeb53408e9df60fa8e547e698f1f41e432b72f34eca"
     },
     {
       "path": "asset_tests/test_pink_context_menu.py",
       "source_path": "tests/test_pink_context_menu.py",
-      "sha256": "c11d5297e17024658236f469e900f6ae4caf29b282c657502d196471b9837719"
+      "sha256": "795bda9ac61eddcb132090ec0577f708e9102ba405684b92d7318002fb28db70"
     },
     {
       "path": "asset_tests/test_policy_blacklist_guard.py",
       "source_path": "tests/test_policy_blacklist_guard.py",
       "sha256": "4db177d952b8ee1c08544aaaef4555e33380161453bd60fc6bb6c351da23b7d7"
+    },
+    {
+      "path": "asset_tests/test_pose_animations.py",
+      "source_path": "tests/test_pose_animations.py",
+      "sha256": "9a59527d2bd4a2601dbd88e57a284b133d5b21d1ed5caa9dab8916fc97fe573f"
     },
     {
       "path": "tests/test_preserved_animation_canvas.py",
@@ -681,7 +761,7 @@
     {
       "path": "asset_tests/test_profile_card.py",
       "source_path": "tests/test_profile_card.py",
-      "sha256": "05b2f9c87f115aa8001d182aac719c6d3407d5338709c97882868d2ef651ffbb"
+      "sha256": "eda1393e9a5f586c8a3d08d24d5c280b402b8171161daec7a990b780a5fcad07"
     },
     {
       "path": "asset_tests/test_profile_card_bubble.py",
@@ -694,14 +774,19 @@
       "sha256": "1671ef6c0b320bc37e97956742fc7762c656a508185a3157844028c0c24b2f36"
     },
     {
+      "path": "asset_tests/test_progression.py",
+      "source_path": "tests/test_progression.py",
+      "sha256": "1db15b098a845cb641fdd3e59550b51eb145ece7282f38221b91011f07677cac"
+    },
+    {
       "path": "tests/test_public_export.py",
       "source_path": "tests/test_public_export.py",
-      "sha256": "b26e46523fb06775c0174dc3015449b0197b256a8cf1e91d2863c4cca66cece3"
+      "sha256": "cd6ea4ae3f5e5bc02c14202601f7ef99d608c6514c4823b92c47e4e264b2ed94"
     },
     {
       "path": "asset_tests/test_quotes_and_i18n_v13.py",
       "source_path": "tests/test_quotes_and_i18n_v13.py",
-      "sha256": "7239e74552e4710cc23c1322c8259d9bbd3527993d20da811a468a43306627a8"
+      "sha256": "f04c8adcfdf6427ae016cc4188b8c0202bc4c0b46fa69a749a15112a82e4efa4"
     },
     {
       "path": "workshop_tests/test_quotes_export_workshop.py",
@@ -711,7 +796,7 @@
     {
       "path": "asset_tests/test_resource_store.py",
       "source_path": "tests/test_resource_store.py",
-      "sha256": "668630be0b5692f76e769ba223e5f9c50295f36542c7217cbfc32652935f1798"
+      "sha256": "14f0ad7846e6eaaaca9bd2555f1b3bcebd9899cc930e4fd3f148196583bd005b"
     },
     {
       "path": "tests/test_satiety_and_aegyo.py",
@@ -726,7 +811,7 @@
     {
       "path": "asset_tests/test_settings_apply.py",
       "source_path": "tests/test_settings_apply.py",
-      "sha256": "0a9b2b4f0434b605bf6f0089e523a007953c832acb7c4c2d5237d8bcdace51fe"
+      "sha256": "f4b98d2afc6f00147274b79606f70f90fd6bf26dd59110408815f1419ce44c39"
     },
     {
       "path": "tests/test_settings_panel.py",
@@ -744,14 +829,19 @@
       "sha256": "f63a1dba0b6d180ce6598a9db1d8bbed5adae9646a6cfad38f3e18d64dd521f5"
     },
     {
+      "path": "tests/test_song_timeline.py",
+      "source_path": "tests/test_song_timeline.py",
+      "sha256": "7f1fe77e4b34370213495bfbe998483aaa36a152c31f15734f91c3c7de59098c"
+    },
+    {
       "path": "asset_tests/test_special_actions.py",
       "source_path": "tests/test_special_actions.py",
-      "sha256": "fb2bad60f4a6847801b6638bcc18b61d4ef69b2406f0e82a53c7c37f4fa4ee65"
+      "sha256": "8a5b24b538cf509981c8063abb1413426c849d1cdd8d31ea05daeef7bc543157"
     },
     {
       "path": "tests/test_speech_queue.py",
       "source_path": "tests/test_speech_queue.py",
-      "sha256": "16b51338c52ae0053a24194ae76de773f966eae3db91a48492ff08931ec649f1"
+      "sha256": "2aa2f88d843c5866563c3c8946327239b8e7f02f31839785d349579d47472fb7"
     },
     {
       "path": "asset_tests/test_sprite_equalize.py",
@@ -766,7 +856,7 @@
     {
       "path": "asset_tests/test_stage_calibration.py",
       "source_path": "tests/test_stage_calibration.py",
-      "sha256": "0cfc6b0968aa8f5c375d9e5298b2f1fe1760a28f1160a4d8a3ac3302698c7b0d"
+      "sha256": "d8f792ee5e170888a1d1247da6203d220a378bf7c42b2600a6dc44b8af3ff081"
     },
     {
       "path": "asset_tests/test_standby_drawn_scene_actions.py",
@@ -796,22 +886,22 @@
     {
       "path": "asset_tests/test_standby_wallpapers.py",
       "source_path": "tests/test_standby_wallpapers.py",
-      "sha256": "bd04c5f655bb8e8d9b043d2bca4f52750654bcb37022f78da712f4116c06fa16"
+      "sha256": "e94cd3ec14ba4c9f27835cbef7e4bf5819b4e6ec233da5da4e263c9d78c55588"
     },
     {
       "path": "asset_tests/test_status_card_and_quotes.py",
       "source_path": "tests/test_status_card_and_quotes.py",
-      "sha256": "6fe49e68c69e7e1d85ce914ef59c84576f47e96cd968d825aaff8e5ad092bf66"
+      "sha256": "365e5320f63a51a3e9486a5b9a1e89050fd83f4299404b15f2d414d0b894ecd4"
     },
     {
       "path": "tests/test_tray_and_occlusion_defense.py",
       "source_path": "tests/test_tray_and_occlusion_defense.py",
-      "sha256": "c3d4b593eb28f32a099258224add50a69d238b973a183bc4f8b0a7a9162d55e2"
+      "sha256": "6788f6fbeee92bf1e0c9eb382f2d337d4b575f3bed80e7aacafde1627e56b4c2"
     },
     {
       "path": "asset_tests/test_user_batch_1108.py",
       "source_path": "tests/test_user_batch_1108.py",
-      "sha256": "52e96d6f825fcab6035805fd9541d30f235f40173a107bf5aaae91ccf3bd94f3"
+      "sha256": "8e6953ba9fd3ab35d04469fdeb85d2597f2d45483ce3d3d3c76e59eabd18eeaa"
     },
     {
       "path": "tests/test_user_data_dir.py",
@@ -821,17 +911,17 @@
     {
       "path": "asset_tests/test_verified_quotes.py",
       "source_path": "tests/test_verified_quotes.py",
-      "sha256": "2fbd375c680adc07c40d66ee5649bb59453022868a36c4eb6aa8ee71066fd33b"
+      "sha256": "fdc298e4479aedc429fc881ba5b09f6ac7d8d9f587127a1d2d0eb9ae5b4e47c1"
     },
     {
       "path": "workshop_tests/test_wave2_integration.py",
       "source_path": "tests/test_wave2_integration.py",
-      "sha256": "db4b3a1d15f58b26e59fb56616437a340bffc03c671e1d749294820370316630"
+      "sha256": "26db3d146ff0456c7b87d28ece5279a03cf43fae446bb9c37bdadf129e62bb64"
     },
     {
       "path": "asset_tests/test_wave6_regressions.py",
       "source_path": "tests/test_wave6_regressions.py",
-      "sha256": "e714a98754e3a4fddb18864e05c3d32ac0e4046bb95514c1b04b03d4cc9d6bd5"
+      "sha256": "b353876e6dab2a8663c13e0e8bfc08a5476128c0949861339e29f5eba54aed4d"
     },
     {
       "path": "tests/test_win32_adapter.py",
@@ -846,12 +936,12 @@
     {
       "path": "tools/asset_catalog.py",
       "source_path": "tools/asset_catalog.py",
-      "sha256": "2833a15cd8788cfa59c98900d978e92d24d50da7f7dc727b8d963309d1cb4450"
+      "sha256": "d45f4b8d346f306321a8ec06f065b873947638de8ef8e7023f853054045efc5b"
     },
     {
       "path": "tools/build_provenance.py",
       "source_path": "tools/build_provenance.py",
-      "sha256": "1658ab6032f9dbb6b7e9d814be4c132938c843a61910bad2320b9e4cfcbb8f93"
+      "sha256": "b2746235dce3694992e58b7f63e1d6a4f3f353eba56be8bd6ce92934aa092694"
     },
     {
       "path": "tools/clean_edge_fringe.py",
@@ -861,7 +951,7 @@
     {
       "path": "tools/export_public_repo.py",
       "source_path": "tools/export_public_repo.py",
-      "sha256": "e3713a8fd6194ad8b326b396e4c3b43c35aea6a072a4879e056311442449c4da"
+      "sha256": "678ebc35b450e26e421ac70a406623e1b5fc4ba2c3813a3792ae61891fd8096f"
     },
     {
       "path": "tools/extract_rongdoong.py",
@@ -871,7 +961,7 @@
     {
       "path": "tools/pack_assets.py",
       "source_path": "tools/pack_assets.py",
-      "sha256": "50ec45be5314367866dc2cdf998501f72f6a6c6a9ff63be2d32dde65ba91bf0c"
+      "sha256": "9d18ae7982626f78f25aebef160543961b4f23b41f7e6e0157860acd558e2815"
     },
     {
       "path": "tools/prepare_bubble_art.py",
@@ -881,7 +971,7 @@
     {
       "path": "tools/runtime_manifest.py",
       "source_path": "tools/runtime_manifest.py",
-      "sha256": "f80f99a92ce5c932e8fea7796042d554f546a197c89a1692ae719d5f6b0971d3"
+      "sha256": "1887e83756e2f9b6070f98b2ae0268edc21a5ce4efedba1a92b2c0a6aa34c5fb"
     },
     {
       "path": "tools/stage_food_icons.py",
@@ -948,6 +1038,11 @@
       "required_assets": "PandaPet async sprite runtime + work/characters/ & standby"
     },
     {
+      "source_path": "tests/test_batch_b_new_assets.py",
+      "exported_path": "asset_tests/test_batch_b_new_assets.py",
+      "required_assets": "work/asset_registry.json & approved sprites"
+    },
+    {
       "source_path": "tests/test_birthday_dialog.py",
       "exported_path": "asset_tests/test_birthday_dialog.py",
       "required_assets": "work/characters/bomi/situational_all1/bomi_walk_wink.png edge fringe check"
@@ -988,6 +1083,11 @@
       "required_assets": "RES_ROOT + SpriteLibrary approved celebration frames"
     },
     {
+      "source_path": "tests/test_collection_panel.py",
+      "exported_path": "asset_tests/test_collection_panel.py",
+      "required_assets": "PandaPet runtime + work/ui_icons & approved sprites"
+    },
+    {
       "source_path": "tests/test_cursor_manager.py",
       "exported_path": "asset_tests/test_cursor_manager.py",
       "required_assets": "work/ui_icons/*.cur/.png & PandaPet cursor integration"
@@ -1001,6 +1101,11 @@
       "source_path": "tests/test_debug_platform_integration.py",
       "exported_path": "asset_tests/test_debug_platform_integration.py",
       "required_assets": "PandaPet runtime + work/characters/ frames"
+    },
+    {
+      "source_path": "tests/test_developer_build_flag.py",
+      "exported_path": "asset_tests/test_developer_build_flag.py",
+      "required_assets": "imports test_pink_context_menu (work/ui_icons & PandaPet menu runtime)"
     },
     {
       "source_path": "tests/test_disappearing_panda_fix.py",
@@ -1038,6 +1143,16 @@
       "required_assets": "PandaPet runtime + work/foods/ & work/characters/"
     },
     {
+      "source_path": "tests/test_festival_startup.py",
+      "exported_path": "asset_tests/test_festival_startup.py",
+      "required_assets": "PandaPet runtime + festival sprites"
+    },
+    {
+      "source_path": "tests/test_festival_worker.py",
+      "exported_path": "asset_tests/test_festival_worker.py",
+      "required_assets": "work/asset_registry.json & festival sprites"
+    },
+    {
       "source_path": "tests/test_first_run_tip.py",
       "exported_path": "asset_tests/test_first_run_tip.py",
       "required_assets": "PandaPet runtime + work/foods/ & work/characters/"
@@ -1061,6 +1176,11 @@
       "source_path": "tests/test_food_prop_mapping.py",
       "exported_path": "asset_tests/test_food_prop_mapping.py",
       "required_assets": "PandaPet runtime + work/foods/ icons"
+    },
+    {
+      "source_path": "tests/test_fortune_reading.py",
+      "exported_path": "asset_tests/test_fortune_reading.py",
+      "required_assets": "work/ tarot reading data & sprites"
     },
     {
       "source_path": "tests/test_fortune_room.py",
@@ -1098,9 +1218,19 @@
       "required_assets": "work/bubbles/ frame PNGs"
     },
     {
+      "source_path": "tests/test_member_switch_isolation.py",
+      "exported_path": "asset_tests/test_member_switch_isolation.py",
+      "required_assets": "PandaPet async sprite runtime + work/characters/"
+    },
+    {
       "source_path": "tests/test_notification_queue.py",
       "exported_path": "asset_tests/test_notification_queue.py",
       "required_assets": "PandaPet runtime + work/characters/ frames"
+    },
+    {
+      "source_path": "tests/test_pet_animations.py",
+      "exported_path": "asset_tests/test_pet_animations.py",
+      "required_assets": "work/asset_registry.json & approved animations"
     },
     {
       "source_path": "tests/test_pet_lifecycle.py",
@@ -1118,6 +1248,11 @@
       "required_assets": "work/asset_review_policy.json & approved character PNGs"
     },
     {
+      "source_path": "tests/test_pose_animations.py",
+      "exported_path": "asset_tests/test_pose_animations.py",
+      "required_assets": "work/asset_registry.json & approved animations"
+    },
+    {
       "source_path": "tests/test_profile_card.py",
       "exported_path": "asset_tests/test_profile_card.py",
       "required_assets": "work/characters/ sprites for MemberProfileCard"
@@ -1131,6 +1266,11 @@
       "source_path": "tests/test_profile_greeting.py",
       "exported_path": "asset_tests/test_profile_greeting.py",
       "required_assets": "PandaPet runtime + work/characters/ sprites"
+    },
+    {
+      "source_path": "tests/test_progression.py",
+      "exported_path": "asset_tests/test_progression.py",
+      "required_assets": "work/quotes.json & work/asset_registry.json"
     },
     {
       "source_path": "tests/test_quotes_and_i18n_v13.py",

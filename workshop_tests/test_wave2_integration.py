@@ -259,7 +259,7 @@ class Wave2IntegrationTests(unittest.TestCase):
             normalized=lib.cache.load_animation(spec)[1][0]
             scale=lib._equal_scale(member,lib._load_registry(member))*192/256*factor
             self.assertEqual(loaded.frames[0].size,(round(normalized.width*scale),round(normalized.height*scale)))
-            self.assertEqual(loaded.offset[1]+round(244*scale),walk_feet_point(192)[1])
+            self.assertEqual(loaded.offset[1]+round(spec.anchor[1]*scale),walk_feet_point(192)[1])
             self.assertIsNotNone(loaded.frames[0].getchannel("A").getbbox())
 
     def test_holiday_faces_measured_on_rendered_pixels_and_standby_match(self):
@@ -349,8 +349,8 @@ class Wave2IntegrationTests(unittest.TestCase):
         for label in (f"{total} 個待機畫面", f"대기 화면 {total}개", f"{total} standby views"):
             self.assertIn(label, text)
         quotes=json.loads((ROOT/"work/quotes.json").read_text(encoding="utf-8"))
-        self.assertEqual(sum(map(len,quotes.values())),309)
-        self.assertEqual(quotes["eunji"][-1]["en"],"I want to be someone you need. I won't let you regret liking me.")
+        self.assertEqual(sum(map(len,quotes.values())),424)
+        self.assertIn("I want to be someone you need. I won't let you regret liking me.",[q["en"] for q in quotes["eunji"]])
 
     def test_nine_reapprovals_are_exact_bytes_and_manifest_is_covered(self):
         import hashlib,json

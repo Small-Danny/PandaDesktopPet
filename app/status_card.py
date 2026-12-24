@@ -20,6 +20,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageTk
 
 from app.bubble import _draw_round_rect
+from app.i18n import t
 from app.paths import resource_dir
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea, scale_canvas, ui_scale
 from app.resource_store import open_resource_image, resource_exists, resource_store
@@ -155,6 +156,14 @@ def get_passion_tier(passion: int, lang: str = "zh_TW") -> tuple[int, str]:
     return 5, tiers.get(lang, tiers["zh_TW"])
 
 
+def get_affinity_tier(points: int, lang: str = "zh_TW") -> tuple[int, str]:
+    """Reuse the five original titles without changing legacy passion scoring."""
+    for threshold, legacy_score in ((100, 1000), (50, 600), (30, 300), (10, 100)):
+        if points >= threshold:
+            return get_passion_tier(legacy_score, lang)
+    return get_passion_tier(0, lang)
+
+
 BADGE_TIERS = ((8, 12, 6), (7, 8, 4))      # (pt, pill padding, gap) tried in order
 BADGE_ROW_STEP = 28                         # design px between wrapped badge rows
 _STATUS_AVATAR_PIL_CACHE: dict[tuple[str, int], tuple[Image.Image, ...]] = {}
@@ -242,11 +251,17 @@ class PandaStatusCard:
         total_companion_seconds: int | None = None,
         satiety: float = 100.0,
         on_close: Callable[[], None] | None = None,
+        affinity_points: int | None = None,
+        collected: dict[str, int] | None = None,
+        on_open_collection: Callable[[str], None] | None = None,
     ) -> None:
         self.char_key = char_key
         self.char_name = char_name
         self.badge_desc = badge_desc
         self.passion_points = passion_points
+        self.affinity_points = affinity_points
+        self.collected = collected
+        self.on_open_collection = on_open_collection
         self.companion_start_time = companion_start_time
         self.total_companion_seconds = total_companion_seconds
         self.feed_count = feed_count
@@ -275,7 +290,7 @@ class PandaStatusCard:
                 self.window.transient(parent)
         except Exception:
             pass
-        self.window.title(f"Apink Panda Status - {char_name}")
+        self.window.title(f"{t('status_card', self.lang)} - {char_name}")
         self.window.overrideredirect(True)
         self.window.attributes("-topmost", True)
         self.window.resizable(False, False)
@@ -284,7 +299,7 @@ class PandaStatusCard:
             self.window.attributes("-transparentcolor", BG_TRANSPARENT)
         except tk.TclError:
             pass
-        self.ui_scale = ui_scale(self.window)
+        self.ui_scale = self._dpi_scale = ui_scale(self.window)
         self.w = round(self._design_w * self.ui_scale)
         self.h = round(self._design_h * self.ui_scale)
 
@@ -302,15 +317,19 @@ class PandaStatusCard:
         self.canvas.bind("<B1-Motion>", self.on_drag_move)
         self.canvas.bind("<ButtonRelease-1>", self.on_drag_end)
         self.canvas.tag_bind("close_btn", "<Button-1>", lambda _e: self.close())
+        # Bind once per card. Deleting Canvas items does not unregister Tcl commands.
+        for tab in ("quotes", "actions", "songs"):
+            tag = f"collection_{tab}"
+            self.canvas.tag_bind(tag, "<Enter>", lambda e, key=tab: self._hover_collection(key, True))
+            self.canvas.tag_bind(tag, "<Leave>", lambda e, key=tab: self._hover_collection(key, False))
+            self.canvas.tag_bind(tag, "<Button-1>", lambda e, key=tab: self._open_collection(key))
         self.window.bind("<Escape>", lambda _e: self.close())
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
         # Smart placement next to the pet
         self._position_window(anchor_x, anchor_y)
 
-        # Pre-load avatar frames
-        self._load_avatar_sequence(char_key)
-        self.avatar_thumb = self.avatar_frames[0] if self.avatar_frames else None
+        self._avatar_key = None
 
         # Render complete aesthetic card
         self._render_card()
@@ -333,14 +352,6 @@ class PandaStatusCard:
                 target_x = anchor_x - self.w - gap
             target_y = anchor_y - round(30 * self.ui_scale)
             cx, cy = work.clamp(target_x, target_y, self.w, self.h)
-            self.window.geometry(f"{self.w}x{self.h}+{max(0, cx)}+{max(0, cy)}")
-            try:
-                self.window.update_idletasks()
-                frame = self.window.wm_frame()
-                hwnd = (int(frame, 16) if frame.startswith("0x") else int(frame)) if frame else int(self.window.winfo_id())
-                self._desktop.position_without_activation(hwnd, cx, cy)
-            except Exception:
-                pass
         else:
             try:
                 px = self.window.master.winfo_rootx() + max(1, self.window.master.winfo_width()) // 2
@@ -354,29 +365,39 @@ class PandaStatusCard:
                 self.w,
                 self.h,
             )
-            self.window.geometry(f"{self.w}x{self.h}+{max(0, cx)}+{max(0, cy)}")
-            try:
-                self.window.update_idletasks()
-                frame = self.window.wm_frame()
-                hwnd = (int(frame, 16) if frame.startswith("0x") else int(frame)) if frame else int(self.window.winfo_id())
-                self._desktop.position_without_activation(hwnd, cx, cy)
-            except Exception:
-                pass
+
+        self._work = work
+        self._place(cx, cy)
+
+    def _place(self, cx: int, cy: int) -> None:
+        self.window.geometry(f"{self.w}x{self.h}+{max(0, cx)}+{max(0, cy)}")
+        try:
+            self.window.update_idletasks()
+            frame = self.window.wm_frame()
+            hwnd = (int(frame, 16) if frame.startswith("0x") else int(frame)) if frame else int(self.window.winfo_id())
+            self._desktop.position_without_activation(hwnd, cx, cy)
+        except Exception:
+            pass
 
     def _fit_window_height(self, design_h: int) -> None:
-        """Grow or shrink the window in place when the content height changes."""
-        new_h = round(design_h * self.ui_scale)
-        if new_h == self.h:
-            return
-        self.h = new_h
-        self.canvas.config(height=new_h)
-        self.window.geometry(f"{self.w}x{new_h}")
+        """Keep the entire card on the same monitor, including wrapped badges."""
+        work = self._work
+        scale = min(self._dpi_scale, work.width / self._design_w, work.height / design_h)
+        if self.ui_scale != scale:
+            self.ui_scale = scale
+            self._fonts.clear()
+        w, h = round(self._design_w * scale), round(design_h * scale)
+        if (w, h) != (self.w, self.h):
+            self.w, self.h = w, h
+            self.canvas.config(width=w, height=h)
+            self._place(*work.clamp(self.window.winfo_x(), self.window.winfo_y(), w, h))
 
     def _font(self, pt: int, weight: str = "bold") -> tkfont.Font:
         key = (pt, weight)
         f = self._fonts.get(key)
         if f is None:
-            f = tkfont.Font(root=self.window, family="Microsoft JhengHei", size=pt, weight=weight)
+            size = pt if self.ui_scale == self._dpi_scale else -max(1, round(pt * self.ui_scale * 96 / 72))
+            f = tkfont.Font(root=self.window, family="Microsoft JhengHei", size=size, weight=weight)
             self._fonts[key] = f
         return f
 
@@ -452,13 +473,18 @@ class PandaStatusCard:
         lang: str = "zh_TW",
         total_companion_seconds: int | None = None,
         satiety: float | None = None,
+        affinity_points: int | None = None,
+        collected: dict[str, int] | None = None,
+        on_open_collection: Callable[[str], None] | None = None,
     ) -> None:
         """Dynamically re-renders the card contents without changing its window position."""
-        old_char = self.char_key
         self.char_key = char_key
         self.char_name = char_name
         self.badge_desc = badge_desc
         self.passion_points = passion_points
+        self.affinity_points = affinity_points
+        self.collected = collected
+        self.on_open_collection = on_open_collection
         self.companion_start_time = companion_start_time
         if total_companion_seconds is not None:
             self.total_companion_seconds = total_companion_seconds
@@ -466,9 +492,10 @@ class PandaStatusCard:
             self.satiety = max(0.0, min(100.0, float(satiety)))
         self.feed_count = feed_count
         self.lang = lang
-
-        if old_char != char_key:
-            self._load_avatar_sequence(char_key)
+        try:
+            self.window.title(f"{t('status_card', self.lang)} - {self.char_name}")
+        except tk.TclError:
+            pass
 
         self._render_card()
 
@@ -487,8 +514,14 @@ class PandaStatusCard:
         badge_pt, pills = layout_badge_pills(
             [clean_badge_text(t) for t in traits], measure_badge, 116, w - 16, BADGE_TIERS, 48)
         dy = BADGE_ROW_STEP * max((row for _x, row, _w, _t in pills), default=0)
-        h = self._design_h + dy
+        show_links = self.collected is not None and self.on_open_collection is not None
+        h = self._design_h + dy + (40 if show_links else 0)
         self._fit_window_height(h)
+        k = self.ui_scale
+        if self._avatar_key != (self.char_key, k):
+            self._load_avatar_sequence(self.char_key)
+            self._avatar_key = self.char_key, k
+            self.avatar_thumb = self.avatar_frames[0] if self.avatar_frames else None
 
         # Font definitions with reliable cross-platform metrics
         f_header = self._font(11, "bold")
@@ -545,7 +578,7 @@ class PandaStatusCard:
             w - 26, 30,
             text="✕",
             fill=theme["primary"],
-            font=("Segoe UI", 12, "bold"),
+            font=self._font(12),
             tags=("close_btn",),
         )
 
@@ -590,17 +623,18 @@ class PandaStatusCard:
                 px + tw // 2, py + 11,
                 text=clean_trait,
                 fill=theme["accent"],
-                font=("Microsoft JhengHei", badge_pt, "bold"),
+                font=self._font(badge_pt),
                 tags=("badge_text",),
             )
 
         # Tier Pill with dynamic font-measured width matching text exactly
-        lvl, tier_title = get_passion_tier(self.passion_points, lang=self.lang)
-        tier_label = {
-            "zh_TW": f"應援等級: {tier_title}",
-            "ko": f"응원 등급: {tier_title}",
-            "en": f"Cheer Tier: {tier_title}",
-        }.get(self.lang, f"應援等級: {tier_title}")
+        if self.affinity_points is not None:
+            _, tier_title = get_affinity_tier(self.affinity_points, self.lang)
+            tier_label = f"{t('status_affinity_tier', self.lang)}: {tier_title}"
+        else:
+            _, tier_title = get_passion_tier(self.passion_points, self.lang)
+            tier_name = {"ko": "응원 등급", "en": "Cheer Tier"}.get(self.lang, "應援等級")
+            tier_label = f"{tier_name}: {tier_title}"
 
         font_tier = self._font(9, "bold")
         tier_w = max(160, round(font_tier.measure(tier_label) / k) + 20)
@@ -614,17 +648,17 @@ class PandaStatusCard:
         )
         self.canvas.create_text(
             116 + tier_w // 2, 136 + dy,
-            text=tier_label,
+            text=tier_label.replace("💖", "♥"),
             fill=theme["primary"],
             font=f_tier,
         )
 
         # 5. Status Satiety & Energy Bar (Split Layout: Title Left, State Right)
         energy_title = {
-            "zh_TW": "🥣 飽腹元氣與親密度",
-            "ko": "🥣 포만도 & 기분 활력",
-            "en": "🥣 Fullness & Mood Energy",
-        }.get(self.lang, "🥣 飽腹元氣與親密度")
+            "zh_TW": "🥣 飽腹元氣",
+            "ko": "🥣 포만도",
+            "en": "🥣 Fullness",
+        }.get(self.lang, "🥣 飽腹元氣")
 
         # Dynamic Satiety calculation
         fullness_pct = max(0, min(100, int(round(self.satiety))))
@@ -646,14 +680,14 @@ class PandaStatusCard:
             energy_state = {
                 "zh_TW": f"{fullness_pct}% 肚子咕嚕嚕 🥺",
                 "ko": f"{fullness_pct}% 배에서 꼬르륵 🥺",
-                "en": f"{fullness_pct}% Hungry Aegyo 🥺",
+                "en": f"{fullness_pct}% Tummy rumbling 🥺",
             }.get(self.lang, f"{fullness_pct}% 肚子咕嚕嚕 🥺")
             bar_color = "#b45309"
         else:
             energy_state = {
                 "zh_TW": f"{fullness_pct}% 沒力氣討食中 🥀",
                 "ko": f"{fullness_pct}% 배고파서 기절 🥀",
-                "en": f"{fullness_pct}% Starving Aegyo 🥀",
+                "en": f"{fullness_pct}% Too hungry to move 🥀",
             }.get(self.lang, f"{fullness_pct}% 沒力氣討食中 🥀")
             bar_color = "#c62828"
 
@@ -662,14 +696,14 @@ class PandaStatusCard:
             anchor="w",
             text=energy_title,
             fill="#372733",
-            font=("Microsoft JhengHei", 9, "bold"),
+            font=f_tier,
         )
         self.canvas.create_text(
             w - 22, 166 + dy,
             anchor="e",
             text=energy_state,
             fill=bar_color if fullness_pct < 30 else theme["primary"],
-            font=("Microsoft JhengHei", 9, "bold"),
+            font=f_tier,
         )
 
         # Progress Bar track
@@ -704,8 +738,12 @@ class PandaStatusCard:
             s3_title, s3_val = "累計陪伴", formatted_time
             s4_title, s4_val = "本命最愛", fav_food_name
 
+        icon = "🔥"
+        if self.affinity_points is not None:
+            icon = "♥"
+            s1_title, s1_val = t("status_affinity", self.lang), f"{self.affinity_points:,}"
         stat_cards = [
-            (0, 0, "🔥", s1_title, s1_val, theme["primary"]),
+            (0, 0, icon, s1_title, s1_val, theme["primary"]),
             (1, 0, "🍱", s2_title, s2_val, "#6a1b9a"),
             (0, 1, "⏰", s3_title, s3_val, "#00796b"),
             (1, 1, "⭐", s4_title, s4_val, theme["accent"]),
@@ -743,6 +781,8 @@ class PandaStatusCard:
             )
             pending_values.append((x1, y1, x2, y2, title_item, val, text_color))
 
+        if show_links:
+            self._draw_collection_links(388 + dy, theme)
         scale_canvas(self.canvas, k)
 
         val_font_check = self._font(10, "bold")
@@ -752,25 +792,22 @@ class PandaStatusCard:
             # Prominent Value with fast cached font-metric fitting
             clean_val = val.replace("\ufe0f", "").strip()
             max_val_w = round((card_w - 24) * k)
-            display_val = clean_val
+            layouts = [clean_val]
             if " / " in clean_val and val_font_check.measure(clean_val) > max_val_w:
                 parts = [p.strip() for p in clean_val.split(" / ") if p.strip()]
                 if len(parts) == 3:
-                    line1 = f"{parts[0]} / {parts[1]}"
-                    if val_font_check.measure(line1) <= max_val_w:
-                        display_val = f"{line1}\n{parts[2]}"
-                    else:
-                        display_val = f"{parts[0]}\n{parts[1]} / {parts[2]}"
+                    a, b, c = parts
+                    layouts = [f"{a} / {b}\n{c}", f"{a}\n{b} / {c}", f"{a}\n{b}\n{c}"]
 
-            lines = display_val.splitlines() or [display_val]
-            chosen_font = self._font(8, "bold")
-            for sz in (10, 9, 8):
+            # Largest size first; one food per line only when no pair fits.
+            display_val, chosen_font = layouts[-1], self._font(8, "bold")
+            for layout, sz in ((ly, sz) for ly in layouts for sz in (10, 9, 8)):
                 f_cand = self._font(sz, "bold")
-                if all(f_cand.measure(ln) <= max_val_w for ln in lines):
-                    chosen_font = f_cand
+                if all(f_cand.measure(ln) <= max_val_w for ln in layout.splitlines()):
+                    display_val, chosen_font = layout, f_cand
                     break
             self.canvas.create_text(
-                sx1 + 14 * k, sy1 + 52 * k,
+                sx1 + 14 * k, sy1 + (53 if display_val.count("\n") == 2 else 52) * k,
                 anchor="w",
                 text=display_val,
                 fill=text_color,
@@ -778,13 +815,43 @@ class PandaStatusCard:
                 width=max_val_w,
             )
 
+    def _draw_collection_links(self, y: int, theme: dict) -> None:
+        counts = self.collected
+        labels = {
+            "quotes": t("status_quotes", self.lang, count=counts["quotes"], total=counts["quotes_total"]),
+            "actions": t("status_actions", self.lang, count=counts["actions"]),
+            "songs": t("status_songs", self.lang),
+        }
+        for i, (tab, label) in enumerate(labels.items()):
+            x = 20 + i * 146
+            tag = f"collection_{tab}"
+            _draw_round_rect(self.canvas, x, y, x + 138, y + 30, r=15,
+                             fill=theme["pill_fill"], outline=theme["badge_border"],
+                             tags=(tag, tag + "_bg"))
+            font = self._font(9)
+            if font.measure(label) > 126 * self.ui_scale:
+                font = self._font(8)
+            self.canvas.create_text(x + 69, y + 15, text=label, font=font,
+                                    fill=theme["accent"], tags=(tag, tag + "_label"))
+
+    def _hover_collection(self, tab: str, active: bool) -> None:
+        theme = MEMBER_THEMES.get(self.char_key, MEMBER_THEMES["chorong"])
+        self.canvas.itemconfigure(f"collection_{tab}_bg",
+                                  fill=theme["border" if active else "pill_fill"])
+
+    def _open_collection(self, tab: str) -> None:
+        callback = self.on_open_collection
+        if callback is not None:
+            self.close()
+            callback(tab)
+
     def on_drag_begin(self, event: tk.Event) -> None:
         try:
             self.window.lift()
         except Exception:
             pass
         current_tags = self.canvas.gettags("current")
-        if "close_btn" in current_tags:
+        if "close_btn" in current_tags or any(tag.startswith("collection_") for tag in current_tags):
             return
         self.drag_offset_x = event.x_root - self.window.winfo_x()
         self.drag_offset_y = event.y_root - self.window.winfo_y()
@@ -794,6 +861,7 @@ class PandaStatusCard:
             x = event.x_root - self.drag_offset_x
             y = event.y_root - self.drag_offset_y
             work = self._desktop.work_area_for_point(event.x_root, event.y_root)
+            self._work = work
             cx, cy = work.clamp(x, y, self.w, self.h)
             self.window.geometry(f"+{cx}+{cy}")
 
@@ -812,6 +880,7 @@ class PandaStatusCard:
             self.window.destroy()
         except Exception:
             pass
+        self.on_open_collection = None
         self.avatar_frames.clear()
         self.avatar_thumb = None
         if hasattr(self, "on_close") and self.on_close and callable(self.on_close):

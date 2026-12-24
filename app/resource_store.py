@@ -375,6 +375,18 @@ def _cached_store(path: Path, kind: str, base_root: Path | None = None) -> Resou
         return cached
 
 
+def verified_cache_bytes(active=None) -> int:
+    with _STORE_LOCK:
+        stores = set(_STORE_CACHE.values())
+    if isinstance(active, ResourceStore):
+        stores.add(active)
+    total = 0
+    for store in stores:
+        with store._verified_lock:
+            total += store._verified_bytes
+    return total
+
+
 def clear_store_cache() -> None:
     """Clear cached ResourceStore instances (primarily for tests)."""
     with _STORE_LOCK:

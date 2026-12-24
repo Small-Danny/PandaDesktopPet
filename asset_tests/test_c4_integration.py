@@ -60,7 +60,7 @@ def test_cameo_lifecycle(_os_idle) -> None:
         assert win.win.winfo_viewable()
         assert abs(win.win.winfo_x() - (pet.x + pet.width + 8)) <= 2, "guest stands next to host"
         # guest line is shown above the guest, not the host
-        assert pet.speech.current is not None and pet.speech.current.kind == "cameo.guest"
+        assert pet.speech.current is not None and pet.speech.current.kind == "cameo.guest", pet.speech.current
         assert pet.speech.current.anchor[0] == int(pet.cameo.run.stand_x)
 
         # 2. Normal flow: host reply, wave, trot off-screen, window destroyed.
@@ -109,4 +109,6 @@ def test_cameo_lifecycle(_os_idle) -> None:
 
 
 if __name__ == "__main__":
+    from tests.plain_day import plain_day
+    plain_day().start()
     test_cameo_lifecycle()

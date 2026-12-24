@@ -4,6 +4,7 @@ Run:  python -m unittest tests.test_notification_queue -v
 """
 from __future__ import annotations
 
+import gc
 import contextlib
 import datetime
 import os
@@ -146,6 +147,9 @@ class MonitorTest(unittest.TestCase):
 
         from app.main import PandaPet
 
+        # Runs after root.destroy: free the dead interpreter on this thread, not on a later
+        # pet's tray thread (Tcl_AsyncDelete aborts the process).
+        self.addCleanup(gc.collect)
         root = tk.Tk()
         root.withdraw()
         self.addCleanup(root.destroy)

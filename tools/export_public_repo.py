@@ -120,6 +120,16 @@ ASSET_REQUIRED_TESTS = {
     "tests/test_status_card_and_quotes.py": "work/quotes.json & work/characters/ frames",
     "tests/test_user_batch_1108.py": "PandaPet runtime + work/characters/ & work/foods/",
     "tests/test_verified_quotes.py": "work/quotes.json companion lines ledger",
+    "tests/test_batch_b_new_assets.py": "work/asset_registry.json & approved sprites",
+    "tests/test_collection_panel.py": "PandaPet runtime + work/ui_icons & approved sprites",
+    "tests/test_developer_build_flag.py": "imports test_pink_context_menu (work/ui_icons & PandaPet menu runtime)",
+    "tests/test_festival_startup.py": "PandaPet runtime + festival sprites",
+    "tests/test_festival_worker.py": "work/asset_registry.json & festival sprites",
+    "tests/test_fortune_reading.py": "work/ tarot reading data & sprites",
+    "tests/test_member_switch_isolation.py": "PandaPet async sprite runtime + work/characters/",
+    "tests/test_pet_animations.py": "work/asset_registry.json & approved animations",
+    "tests/test_pose_animations.py": "work/asset_registry.json & approved animations",
+    "tests/test_progression.py": "work/quotes.json & work/asset_registry.json",
 }
 # Never publish, wherever they turn up.
 FORBIDDEN_NAMES = {"settings.json", "runtime.json"}

@@ -17,6 +17,8 @@ from types import CodeType
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.paths import DEVELOPER_BUILD_FLAG
+
 
 def write_portable_notices(root: Path, output: Path) -> None:
     """Prepare readable release notices without building or changing assets."""
@@ -104,8 +106,17 @@ def verify_embedded_code(root: Path, exe: Path) -> list[str]:
     return sorted(verified)
 
 
-def verify_and_record(root: Path, folder: Path) -> dict:
+def verify_and_record(root: Path, folder: Path, *, allow_developer_flag: bool = False) -> dict:
     folder = folder.resolve()
+    flag_hits = sorted(
+        p.relative_to(folder).as_posix()
+        for p in folder.rglob(DEVELOPER_BUILD_FLAG)
+        if p.exists()
+    )
+    if flag_hits and not allow_developer_flag:
+        raise ValueError(
+            f"release distribution must not contain {DEVELOPER_BUILD_FLAG}: {flag_hits[0]}"
+        )
     snapshot = folder / "_internal" / "build_inputs.json"
     recorded = json.loads(snapshot.read_text(encoding="utf-8"))
     current = capture_inputs(root)
@@ -167,6 +178,7 @@ def verify_and_record(root: Path, folder: Path) -> dict:
         "schema_version": 1,
         "status": "BUILD_BYTES_VERIFIED_RUNTIME_NOT_TESTED",
         "packaging_mode": packaging_mode,
+        "developer_build_flag_present": bool(flag_hits),
         "input_snapshot_sha256": digest(snapshot),
         "executable_sha256": digest(exe),
         "inputs": recorded,
@@ -183,8 +195,13 @@ def verify_and_record(root: Path, folder: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="built portable folder containing the exe")
+    parser.add_argument(
+        "--allow-developer-flag",
+        action="store_true",
+        help="permit developer_build.flag inside an internal test build directory",
+    )
     args = parser.parse_args()
-    report = verify_and_record(ROOT, args.folder)
+    report = verify_and_record(ROOT, args.folder, allow_developer_flag=args.allow_developer_flag)
     print(report["status"], report["executable_sha256"])
 
 

@@ -17,12 +17,14 @@ import math
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import unicodedata
 from pathlib import Path
 from typing import Callable
 from PIL import Image, ImageDraw, ImageTk
 from app.bubble_art import FrameLayout
 from app.bubble_layout import is_emoji, iter_clusters, layout_lines
 from app.bubble_themes import BubbleTheme, get_theme
+from app.i18n import t
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea, ui_scale
 from app.resource_store import open_resource_image
 from app.sprite_polish import alpha_bleed, defringe_light_frame
@@ -70,6 +72,34 @@ TEXT_SIZE_WIDTHS = {
 }
 
 
+def _daily_fields(chips: str, message: str, footer: str):
+    """Recognise daily_bubble_content after bubble_title has combined the chips."""
+    if not footer or "\n" not in message or not chips or "｜" not in chips:
+        return None
+    title, _, body = message.partition("\n")
+    rows = footer.splitlines()
+    if not title.strip() or not body.strip() or len(rows) not in (2, 3):
+        return None
+    for lang in ("zh_TW", "ko", "en"):
+        if (chips.partition("｜")[0] == t("fortune_daily_title", lang)
+                and rows[-1].startswith(t("fortune_guardian_row", lang, name=""))):
+            fields = []
+            for row in rows:
+                label, _, value = row.partition("：" if lang == "zh_TW" else ":")
+                if not label.strip() or not value.strip():
+                    return None
+                fields.append((label.strip(), value.strip()))
+            return lang, fields
+    return None
+
+
+def reading_time_ms(message: str) -> int:
+    """Comfortable time for one spoken line; wide CJK characters take longer than Latin ones."""
+    chars = [c[0] for c in iter_clusters(message) if not c.isspace()]
+    wide = sum(unicodedata.east_asian_width(c) in "WF" for c in chars)
+    return min(LONG_TEXT_MAX_MS, 1500 + wide * 120 + (len(chars) - wide) * 60)
+
+
 def effective_duration_ms(message: str, duration_ms: int) -> int:
     """Long messages (> 80 characters) stay 8..10 s, never shorter than asked."""
     chars = sum(1 for c in iter_clusters(message) if not c.isspace())
@@ -112,6 +142,10 @@ def _render_9slice(src_path: Path | Image.Image, target_w: int, target_h: int,
     finally:
         if opened is not None:
             opened.close()
+
+
+def bubble_cache_bytes() -> int:
+    return sum(_image_bytes(im) for cache in (_FRAME_CACHE, _AVATAR_THUMB_CACHE) for im in cache.values())
 
 
 def _image_bytes(image: Image.Image) -> int:
@@ -325,7 +359,9 @@ class KawaiiSpeechBubble:
                  theme: BubbleTheme | None = None,
                  text_size: str = "medium",
                  notify_style: str = "standard",
-                 notify_tag: str = ""):
+                 notify_tag: str = "",
+                 on_click: Callable[[], None] | None = None):
+        self.on_click = on_click
         self.parent, self.on_close = parent, on_close
         self.header, self.message = header, message
         self.theme = theme or get_theme("classic")
@@ -354,12 +390,26 @@ class KawaiiSpeechBubble:
         self.ui_scale = ui_scale(self.window)
         self.framed_widths = tuple(self._s(w) for w in TEXT_SIZE_WIDTHS[self.text_size])
         self.card_origin = (self._s(6), self._s(6))
-        self.f_title = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["title"],weight="bold")
-        self.f_message = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["message"])
-        self.f_small = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["small"])
-        if self.notify_style == "standard":
+        self.daily = _daily_fields(sub_badge, message, badge_text) if self.notify_style == "standard" else None
+        if self.daily:
+            family = {"ko": "Malgun Gothic", "en": "Segoe UI", "zh_TW": "Microsoft JhengHei"}[self.daily[0]]
+
+            def font(px, weight="normal"):
+                return tkfont.Font(root=self.window, family=family, size=-self._s(px), weight=weight)
+
+            px = {"small": 12, "medium": 14, "large": 16}[self.text_size]
+            self.f_title = font(px, "bold")
+            self.f_lead = font(px + 3, "bold")
+            self.f_body = self.f_message = font(px)
+            self.f_chip_strong = self.f_small = font(px - 2)
+            self.f_label = font(px - 2, "bold")
+            self.f_value = font(px - 1)
+        else:
+            self.f_title = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["title"],weight="bold")
+            self.f_message = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["message"])
+            self.f_small = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=fonts["small"])
             self.f_body,self.f_lead,self.f_chip_strong = self.f_message,self.f_message,self.f_small
-        else:   # notifications: one step larger, bold, high contrast
+        if self.notify_style != "standard":   # notifications: one step larger, bold, high contrast
             self.f_body = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=-self._s((fonts["message"]+1)*4/3),weight="bold")
             self.f_lead = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=-self._s((fonts["message"]+2)*4/3),weight="bold")
             self.f_chip_strong = tkfont.Font(root=self.window,family="Microsoft JhengHei",size=-self._s((fonts["small"]+1)*4/3),weight="bold")
@@ -368,9 +418,10 @@ class KawaiiSpeechBubble:
         self.work_area = area = self.desktop.work_area_for_point(target_x+sprite_w//2,target_y+sprite_h//2)
         self.title_lh = self.f_title.metrics("linespace")+self._s(5)
         self.small_lh = self.f_small.metrics("linespace")+self._s(4)
-        self.msg_lh = self.f_message.metrics("linespace")+self._s(6)
-        self.body_lh = self.f_body.metrics("linespace")+self._s(6)
-        self.lead_lh = self.f_lead.metrics("linespace")+self._s(6)
+        pad_lh = self._s(2) if self.daily else self._s(6)
+        self.msg_lh = self.f_message.metrics("linespace")+pad_lh
+        self.body_lh = self.f_body.metrics("linespace")+pad_lh
+        self.lead_lh = self.f_lead.metrics("linespace")+pad_lh
         self.strong_lh = self.f_chip_strong.metrics("linespace")+self._s(4)
         self.emoji_size = max(self._s(12),self.f_message.metrics("linespace")-self._s(2))
         has_icon = False
@@ -566,7 +617,7 @@ class KawaiiSpeechBubble:
         """(wrap width, lead part, body part, sep, bottom pad); a part is (text, font, line height)."""
         sticky = self.notify_style == "sticky"
         width = max(self._s(20),width-(self._s(2) if sticky else 0))
-        if self.notify_style == "standard":
+        if self.notify_style == "standard" and not self.daily:
             return width,None,(message,self.f_message,self.msg_lh),0,0
         # Keep the folded corner below the last line, including after scrolling.
         bottom_pad = self._s(12) if sticky else 0
@@ -639,7 +690,8 @@ class KawaiiSpeechBubble:
         if self.notify_style == "sticky":
             return (STICKY_NOTE_FILL,th.header_color,2*self.ui_scale,STICKY_NOTE_FILL,
                     _mix("#000000",th.header_color,0.45),"#2a1e0c")
-        return th.inner_card_fill,th.inner_card_outline,1,th.inner_card_fill,th.text_color,th.text_color
+        lead = _mix(th.header_color, th.text_color, 0.35) if self.daily else th.text_color
+        return th.inner_card_fill,th.inner_card_outline,1,th.inner_card_fill,lead,th.text_color
 
     def _sticky_tag_layout(self, max_width):
         """(lines, width, height) of the sticky note's "new notification" tag."""
@@ -706,6 +758,41 @@ class KawaiiSpeechBubble:
         tail_x = min(max(30,center_x-bx),w-30)
         return bx,by,above,tail_x
 
+    def _layout_footer(self, text, width):
+        if not self.daily:
+            lines = layout_lines(text, width, self._measurer(self.f_small), self.emoji_size) if text else ()
+            return lines, len(lines) * self.small_lh
+
+        # Reserve one shared label column. Wrap both cells independently inside
+        # the safe width, even on a narrow monitor or with a long English hint.
+        fields = self.daily[1]
+        measure = self._measurer(self.f_label)
+        label_w = min(max(measure(label) for label, _ in fields), width * 2 // 5)
+        value_x = label_w + self._s(12)
+        lh = max(self.f_label.metrics("linespace"), self.f_value.metrics("linespace"), self.emoji_size) + self._s(3)
+        rows, y = [], 0
+        for label, value in fields:
+            labels = layout_lines(label, label_w, measure, self.emoji_size)
+            values = layout_lines(value, width - value_x, self._measurer(self.f_value), self.emoji_size)
+            rows.append((y, labels, values))
+            y += max(len(labels), len(values)) * lh + self._s(6)
+        return (rows, value_x, lh, width), y - self._s(6)
+
+    def _draw_footer(self, layout, x, y):
+        th = self.theme
+        if not self.daily:
+            self._draw_lines(self.canvas, layout, x, y, self.f_small, th.badge_color, self.small_lh)
+            return
+        rows, value_x, lh, width = layout
+        accent = _mix(th.header_color, th.text_color, 0.35)
+        for dy, labels, values in rows:
+            if dy:
+                split = y + dy - self._s(5)
+                self.canvas.create_line(x, split, x + width, split, fill=th.chip_outline,
+                                        width=self._s(1), tags="daily_separator")
+            self._draw_lines(self.canvas, labels, x, y + dy, self.f_label, accent, lh)
+            self._draw_lines(self.canvas, values, x + value_x, y + dy, self.f_value, th.text_color, lh)
+
     def _build_framed(self, nine_path, area, target_x, target_y, sprite_w, sprite_h,
                       header, message, sub_badge, badge_text, has_icon):
         """Decorated card: every element inside the frame's measured safe area."""
@@ -743,8 +830,9 @@ class KawaiiSpeechBubble:
         head_h = max(icon_box if has_icon else 0,len(title_lines)*self.title_lh,close_d)
         chip_boxes,chips_bottom = self._layout_chips(sub_badge,sx0+chip_inset,sx1-chip_inset,head_h+gap)
         msg_top = (chips_bottom if chip_boxes else head_h)+gap+self._sticky_room()
-        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(8)),self._measurer(self.f_small),self.emoji_size) if badge_text else ()
-        footer_h = len(badge_lines)*self.small_lh+gap if badge_text else 0
+        footer, footer_h = self._layout_footer(badge_text, max(min_w, inner_w-self._s(8)))
+        if badge_text:
+            footer_h += gap
         # Height budget: the window must fit the monitor; the message scrolls beyond that.
         decor_h = geo.height-(sy1-sy0)
         max_content = max(self._s(60),sh-20-self._s(24)-decor_h)
@@ -760,6 +848,10 @@ class KawaiiSpeechBubble:
         art = _render_frame(nine_path,frame,geo)
         body_h = card_pad+geo.height
         h = body_h+self._s(24)
+        if self.daily:
+            # On compact work areas drop surplus transparent padding before
+            # enabling outer scrolling. Below the pet the frame shifts by 12 px.
+            h = max(body_h+self._s(12), min(h, sh-20))
         self.width,self.height,self.content_height = w,min(h,max(self._s(80),sh-20)),h
         self.canvas = tk.Canvas(self.window,width=w,height=self.height,bg=BG_TRANSPARENT,highlightthickness=0)
         self.canvas.pack(fill="both",expand=True)
@@ -796,7 +888,7 @@ class KawaiiSpeechBubble:
             self.message_canvas.configure(yscrollcommand=scrollbar.set)
             self.canvas.create_window(X1-self._s(18),my+self._s(6),anchor="nw",window=scrollbar,width=self._s(14),height=message_h-self._s(12))
             self.message_canvas.bind("<MouseWheel>",lambda e:self.message_canvas.yview_scroll(-1 if e.delta>0 else 1,"units"))
-        self._draw_lines(self.canvas,badge_lines,X0+msg_inset,my+message_h+gap,self.f_small,self.theme.badge_color,self.small_lh)
+        self._draw_footer(footer, X0+msg_inset, my+message_h+gap)
         if h>self.height:
             self.canvas.bind("<MouseWheel>",lambda e:self.canvas.yview_scroll(-1 if e.delta>0 else 1,"units"))
         self._bind_dismiss_clicks()
@@ -806,7 +898,7 @@ class KawaiiSpeechBubble:
                       header, message, sub_badge, badge_text, has_icon):
         """Plain vector card (classic theme, or when the frame art is unusable)."""
         sw,sh = area.width,area.height
-        title_lh,small_lh = self.title_lh,self.small_lh
+        title_lh = self.title_lh
         candidate_widths = getattr(self, "framed_widths", FRAMED_WIDTHS)
         w = min(candidate_widths[-1], max(self._s(120), sw - 20))
         margin_x = self._s(32)
@@ -819,8 +911,8 @@ class KawaiiSpeechBubble:
         self.chip_boxes, chips_bottom = self._layout_chips(sub_badge,margin_x,w-margin_x,y)
         y = chips_bottom+self._s(14) if self.chip_boxes else y+self._s(8)
         card_top = y+self._sticky_room()
-        badge_lines = layout_lines(badge_text,max(min_w,inner_w-self._s(20)),self._measurer(self.f_small),self.emoji_size) if badge_text else ()
-        footer_h = len(badge_lines)*small_lh+self._s(22) if badge_text else self._s(16)
+        footer, footer_h = self._layout_footer(badge_text, max(min_w, inner_w-self._s(20)))
+        footer_h += self._s(22) if badge_text else self._s(16)
         viewport_limit = min(self._s(360),max(self._s(36),sh-self._s(40)-card_top-footer_h-self._s(24)))
         msg = self._fit_message(message,inner_w,viewport_limit)
         desired = msg.desired
@@ -859,7 +951,7 @@ class KawaiiSpeechBubble:
             self.message_canvas.configure(yscrollcommand=scrollbar.set)
             self.canvas.create_window(w-self._s(42),card_top+self._s(8)+offset,anchor="nw",window=scrollbar,width=self._s(14),height=message_h-self._s(16))
             self.message_canvas.bind("<MouseWheel>",lambda e:self.message_canvas.yview_scroll(-1 if e.delta>0 else 1,"units"))
-        self._draw_lines(self.canvas,badge_lines,self._s(32),card_top+message_h+self._s(8)+offset,self.f_small,self.theme.badge_color,small_lh)
+        self._draw_footer(footer, self._s(32), card_top+message_h+self._s(8)+offset)
         self._bind_dismiss_clicks()
         return bx,by
 
@@ -904,16 +996,25 @@ class KawaiiSpeechBubble:
             canvas.bind("<ButtonRelease-1>", self.on_bubble_click)
 
     def _on_dismiss_press(self, event):
+        if self._closed or not self._inside_canvas(event):
+            self._pressed_canvas = None
+            return "break"
         self._pressed_canvas = event.widget
         self._pause_timer()
         return "break"
 
+    @staticmethod
+    def _inside_canvas(event):
+        return 0 <= event.x < event.widget.winfo_width() and 0 <= event.y < event.widget.winfo_height()
+
     def on_bubble_click(self, event):
         pressed, self._pressed_canvas = self._pressed_canvas, None
-        if pressed is event.widget and (
-            0 <= event.x < pressed.winfo_width() and 0 <= event.y < pressed.winfo_height()
-        ):
+        if not self._closed and pressed is event.widget and self._inside_canvas(event):
+            callback = self.on_click
             self.dismiss()
+            # dismiss destroys the bubble Toplevel. Schedule on the pet window.
+            if callback is not None:
+                self.parent.after_idle(callback)
         else:
             self._resume_timer()
         return "break"
@@ -922,6 +1023,8 @@ class KawaiiSpeechBubble:
         if self._closed:
             return
         self._closed = True
+        self.on_click = None
+        self._pressed_canvas = None
         if self.timer:
             try:
                 self.window.after_cancel(self.timer)

@@ -34,14 +34,15 @@ XMAS_POSE_PREFIX = "xmas_special_v6/"     # shared single-image poses, one set p
 # pose's height. The normalized bbox transform must be undone for wide tableaux.
 XMAS_HEAD_WIDTHS = {
     "bomi_xmas_pulling_gift_sled": 145,
-    "bomi_xmas_reindeer_gingerbread_cookie": 141,
+    "bomi_xmas_reindeer_gingerbread_cookie": 156,
     "chorong_xmas_santa_hat_gift_box": 152,
     "chorong_xmas_snowflake_scarf_cocoa": 142,
     "eunji_xmas_carol_candycane_mic": 144,
     "eunji_xmas_fireplace_stocking_sleep": 148,
     "namjoo_xmas_giant_candycane_march": 150,
-    "namjoo_xmas_goldstar_decorating_tree": 126,
-    "hayoung_xmas_rockinghorse_snowglobe": 118,
+    "namjoo_xmas_goldstar_decorating_tree": 160,
+    "hayoung_xmas_mini_snowman": 218,
+    "hayoung_xmas_rockinghorse_snowglobe": 158,
 }
 XMAS_REFERENCE_HEAD_WIDTH = 152
 

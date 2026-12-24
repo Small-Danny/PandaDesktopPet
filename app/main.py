@@ -35,9 +35,10 @@ import os
 import random
 import sys
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 import tkinter as tk
 from collections import OrderedDict, deque
+from functools import partial
 from pathlib import Path
 
 from PIL import Image, ImageTk
@@ -56,7 +57,7 @@ except Exception:
     except Exception:
         pass
 
-from app.bubble import KawaiiSpeechBubble
+from app.bubble import KawaiiSpeechBubble, reading_time_ms
 from app.bubble_themes import THEMES as BUBBLE_THEMES, get_theme_for_member
 from app.engine.contracts import (
     ActorState,
@@ -70,10 +71,11 @@ from app.engine.contracts import (
 from app.engine.calendar import CalendarScheduler, OffsetClock
 from app.platform.layered_surface import LayeredSpriteSurface, PremultipliedFrame, ulw_composed_budget
 from app.platform.win32 import WindowsDesktopAdapter, WorkArea, is_workstation_locked, ui_scale
-from app.engine.contracts import SystemClock
+from app.engine.contracts import SubmitStatus, SystemClock
 from app.engine.coordinator import StateCoordinator
 from app.engine.cameo import CameoDirector, SpeechCue, CameoFrame, member_full_name
 from app.engine.speech_queue import SpeechDecision, SpeechQueue, SpeechRequest
+from app.engine import progression
 from app.foods import (
     get_feed_animation,
     FOOD_ITEMS,
@@ -89,15 +91,20 @@ from app.foods import (
     get_hunger_aegyo_quote,
 )
 from app.food_log import normalize as normalize_food_log, outcomes as food_outcomes, record as record_food
-from app.i18n import LOCALES, t, get_weekday_names, get_member_display_name, get_member_short_name, get_theme_display_name
+from app.i18n import (
+    LOCALES, t, get_default_nickname, get_member_display_name, get_member_short_name,
+    get_theme_display_name, get_weekday_names, is_default_nickname,
+)
 from app.notifications import RECENT_LIMIT, WindowsNotificationMonitor, drawer_entry, notif_text, relay_bubble
 from app.paths import adopt_legacy_user_data, app_dir, is_developer_mode, resource_dir, user_data_dir
 from app.resource_store import resource_exists
 from app.personalities import (
     get_cheer_quote,
     get_member_badge,
-    get_random_chat_quote,
-    get_random_warm_quote,
+    member_quote_catalog,
+    choose_chat_quote,
+    quote_badge,
+    choose_warm_quote,
     get_sleep_quote,
 )
 from app.standby import (
@@ -124,7 +131,7 @@ from app.daily_actions import (
     festival_occurrence_key, festival_on, pick_natural, pick_signature, FULL_REACTION, PAT_REACTION, SULK_REACTION,
 )
 from app.festival_greetings import PREVIEW_ACTION_FESTIVAL, festival_greeting
-from app.group_celebration import GroupCelebration, scale_sprite_frame
+from app.group_celebration import GroupCelebration, prepare_party, scale_sprite_frame
 from app.dome_stage import (
     DOME_CONCERT_FRAME_MS,
     DOME_CONCERT_FRAMES_PER_OUTFIT,
@@ -140,7 +147,7 @@ from app.fortune_room import FortuneRoomDialog, FORTUNE_LOVE_DESKTOP_ACTION
 from app.cameo_view import CameoActorWindow
 from app.birthday_dialog import BirthdayDialog, DEFAULT_NICKNAME, format_birthday, read_birthday
 from app.bubble_layout import is_emoji
-from app.status_card import PandaStatusCard, get_passion_tier
+from app.status_card import PandaStatusCard, get_affinity_tier
 from app.storage.settings import PersistenceService, VALID_NOTIFY_BUBBLE_STYLES, VALID_STANDBY_CLOCK_POSITIONS
 from app.tray import PandaSystemTray
 from app.hotkey import GlobalHotkeyManager
@@ -158,6 +165,8 @@ CAMEO_FIRST_DELAY_S = (8 * 60, 15 * 60)    # first automatic visit after launch
 CAMEO_INTERVAL_S = (30 * 60, 45 * 60)      # then roughly every 30-45 min
 CAMEO_RETRY_S = (60, 180)                  # stage busy -> try again soon
 CAMEO_TICK_MS = 25
+COLLECTION_TIP = "v104_collection"
+RECENT_QUOTES = 12            # lines that are not repeated right away
 FIRST_RUN_TIP_DELAY_MS = 4500   # after the welcome card closes; lets "birthday saved" finish first
 CAMEO_MAX_OS_IDLE_S = 120                  # only when the user is at the desk to see it
 STARTUP_DIR = Path(Path.home()) / r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
@@ -227,6 +236,8 @@ WALK_STEP = 7
 STATES = ("idle", "walk", "cheer", "sleep")
 
 PET_SIZE_MAP = {"small": 144, "medium": 192, "large": 240}
+IDLE_SOURCE_TRIM_S = 180
+IDLE_ACTION_TRIM_S = 600
 
 
 def pet_display_px(size_key: str, scale: float, work_area=None) -> int:
@@ -306,12 +317,18 @@ DRAG_THRESHOLD_PX = 4    # a click is not a drag until the pointer moves this fa
 DRAG_ACTION = "interaction_drag"
 CHEER_LIGHTSTICK_ACTION = "special_cheer_lightstick"
 BIRTHDAY_ACTION = "special_birthday"
+COLLECTION_ACTIONS = (
+    "special_violet_bubbles", "special_chef_flip", "special_keeper_save", "special_pixel_win", "special_scarf_cheer",
+)
 SPECIAL_ACTIONS = (
     "special_birthday", "special_cartwheel", "special_hapkido_kick", "special_gorilla",
     "special_sing_highnote", "standby_stretch", "special_cheer_lightstick", "special_soccer_kick",
     "special_gaming", "special_blow_kiss", "special_guitar", "special_taekwondo", "special_boxing",
     # Approved multi-frame animations (2026-11-10); strictly animated only.
     "scene_flamingo", "daily_cat_cuddle", "interaction_eat",
+    # Members with their pets (2026-12-23).
+    "daily_two_cats_cuddle", "daily_dog_cuddle", "daily_pets_selfie",
+    *COLLECTION_ACTIONS,
     # Fortune studio animations (2026-11-16).
     "fortune_tarot_reader", "fortune_student", "fortune_love_reading",
 )
@@ -469,6 +486,42 @@ def process_private_bytes() -> int | None:
     except Exception:
         return None
 
+def _discovery_count(row: dict) -> int:
+    return len(row.get("quotes", ())) + len(row.get("actions", ()))
+
+
+def _retire_panel(owner, attribute, panel):
+    """Never replace a still-live window, even if Tk or its close callback failed."""
+    try:
+        if panel.window.winfo_exists():
+            panel.close()
+        alive = bool(panel.window.winfo_exists())
+    except Exception:
+        log.exception("could not confirm %s teardown", attribute)
+        alive = True
+    current = getattr(owner, attribute, None)
+    if current is panel and not alive:
+        setattr(owner, attribute, None)
+    elif current is None and alive:
+        # A close callback may have run before destroy completed.
+        setattr(owner, attribute, panel)
+
+
+SWITCH_RETRY_S = 60.0        # the midnight hand-over waits this long after a failed load
+BASE_LOAD_RETRIES = 3
+WORKER_JOIN_ATTEMPTS = 2     # x StandbyWarmupManager.SHUTDOWN_TIMEOUT_S
+
+
+@dataclasses.dataclass
+class _PendingSwitch:
+    """A member whose images are being prepared; the current one stays until she is ready."""
+
+    member: str
+    mode: str
+    rollover: bool = False                      # midnight hand-over: may wait for a quiet moment
+    then: Callable[[], bool] | None = None      # e.g. the trick the user picked for her
+
+
 class PandaPet:
     def __init__(self, data_dir: Path | None = None, *, use_layered: bool | None = None,
                  async_sprites: bool = False) -> None:
@@ -483,6 +536,11 @@ class PandaPet:
         self.settings, self.runtime = self.load_settings()
         self.developer_mode = is_developer_mode(self.settings)
         normalize_food_log(self.runtime)
+        progression.normalize(self.runtime, today=datetime.date.today())
+        self.collection_panel = None
+        self._last_discovery_frame = None
+        self._resolved_action = None
+        self._pending_progress = None
         self.food_panel = None
         self.settings_panel = None
         self.group_celebration: GroupCelebration | None = None
@@ -516,10 +574,18 @@ class PandaPet:
         self._shown_member: str | None = None
         self._shown_facing: int = 1
         self._frame_pad = (0, 0, 0, 0)   # window margin (left, top, right, bottom) for large actions
+        # Before anything can queue a sprite job: on a festival day the first frame already does.
+        self._loop_after: dict[str, str] = {}  # periodic loops, cancelled on close
+        self._after_widgets: dict[str, object] = {}  # owning widget per tracked key for clean after_cancel
         self._sprite_worker = SpritePreparationWorker() if async_sprites else None
         self._sprite_callbacks = {}
         self._pending_action_waiters = {}
         self._sprite_generation = 0
+        self._pending_party = None
+        self._pending_preview = False
+        self._pending_switch: _PendingSwitch | None = None
+        self._auto_retry_at = 0.0
+        self._base_load_failures = 0
         if async_sprites:
             blank = Image.new("RGBA", (round(CANVAS_SRC[0] * target_px / SOURCE_PX), target_px))
             pil = {action: [blank] for action in STATES}
@@ -669,6 +735,7 @@ class PandaPet:
             on_wake_pet=lambda: self.root.after(0, self.show_from_tray),
             on_hide_pet=lambda: self.root.after(0, self.hide_to_tray),
             on_status_card=lambda: self.root.after(0, self.show_status_card),
+            on_collection=lambda: self.root.after(0, self.open_collection_panel),
             on_exit=lambda: self.root.after(0, self.close),
             lang=self.lang,
         )
@@ -741,8 +808,9 @@ class PandaPet:
         self._standby_warmup = StandbyWarmupManager()
         from app.desktop_warmup import DesktopWarmupManager
         self._desktop_warmup = DesktopWarmupManager()
-        self._loop_after: dict[str, str] = {}  # periodic loops, cancelled on close
-        self._after_widgets: dict[str, object] = {}  # owning widget per tracked key for clean after_cancel
+        if progression.returning(self.runtime["progression"], datetime.date.today()):
+            self._schedule_once_after("return_greeting", self.window, 600, lambda: self._toast(
+                t("collection_return", self.lang), priority=Priority.SPONTANEOUS, kind="return.greeting"))
         self.animate()
         self._loop_after["desktop_warmup"] = self.window.after(2000, self._start_desktop_warmup)
         self._loop_after["tick_1s"] = self.window.after(1000, self.tick_1s)
@@ -752,6 +820,8 @@ class PandaPet:
         self._loop_after["glyph_warmup"] = self.window.after(GLYPH_WARMUP_DELAY_MS, self._glyph_warmup_step)
         if not self.settings.get("user_birthday") and not self.settings.get("onboarding_prompted"):
             self._loop_after["onboarding"] = self.window.after(1500, self._check_first_run_onboarding)
+        elif COLLECTION_TIP not in self.runtime["feature_tips_seen"]:
+            self._schedule_once_after("collection_tip", self.window, 8000, self._show_collection_tip)
         self.notif_monitor.start()
         if async_sprites:
             self.load_character_frames(self.char_key)
@@ -846,7 +916,7 @@ class PandaPet:
 
     _PANEL_ATTRS = (
         "status_card", "profile_card", "birthday_dialog", "fortune_dialog",
-        "food_panel", "settings_panel", "notification_drawer", "pink_menu",
+        "food_panel", "collection_panel", "settings_panel", "notification_drawer", "pink_menu",
     )
 
     def _has_active_subpanel(self) -> bool:
@@ -1088,6 +1158,9 @@ class PandaPet:
             if self._ulw_fail_count >= 3:
                 log.error("3 consecutive ULW failures; falling back to ColorKey")
                 self._fallback_to_colorkey()
+        else:
+            if pil_frame is None and hasattr(self, "_last_discovery_frame"):
+                self._collect_visible_frame()
 
     def _place_pet(self) -> None:
         # The window may be larger than the base box while a large action plays.
@@ -1109,17 +1182,35 @@ class PandaPet:
             self.window.geometry(f"+{wx}+{wy}")
 
     def memory_snapshot(self) -> dict:
-        """Resident image caches in MB (debug HUD; the bounded budgets are in app/action_cache.py)."""
+        """Cache charges, not additive process memory (members reserve mirrored/Tk copies)."""
+        from app.bubble import bubble_cache_bytes
+        from app.fortune_room import theater_cache_bytes
+        from app.group_celebration import _photo_cache_bytes
+        from app.resource_store import verified_cache_bytes
+        from app.sprite_polish import source_cache_bytes
+        from app.standby import PREPARED_IMAGES, fitted_wallpaper_bytes
+
         mb = 1024 * 1024
-        out = {"actions": self._actions().stats()}
+        sprites = self.sprites
+        out = {"actions": self._actions().stats(), "display_px": sprites.display_px}
         composed = getattr(self, "_ulw_composed_cache", None) or {}
-        out["ulw_composed_mb"] = round(sum(getattr(v[0], "nbytes", 0) for v in composed.values()) / mb, 1)
         out["ulw_composed_entries"] = len(composed)
-        try:
-            from app.standby import PREPARED_IMAGES
-            out["prepared_mb"] = round(PREPARED_IMAGES.size_bytes / mb, 1)
-        except Exception:
-            pass
+        charges = {
+            "ulw_composed": sum(getattr(v[0], "nbytes", 0) for v in composed.values()),
+            "prepared": PREPARED_IMAGES.size_bytes,
+            "asset_images": getattr(sprites.cache, "cache_size_bytes", 0),
+            "sprite_polish": source_cache_bytes(),
+            "sprites": sprites.retained_member_bytes(),
+            "bubble": bubble_cache_bytes(),
+            "fortune_room": theater_cache_bytes(),
+            "group_celebration": sum(_photo_cache_bytes(v) for v in self._celebration_photos.values()),
+            "group_live": self.group_celebration.live_frame_bytes() if self.group_celebration else 0,
+            "standby_wallpaper": fitted_wallpaper_bytes(),
+            "resource_store": verified_cache_bytes(getattr(sprites.registry, "store", None)),
+        }
+        for name, amount in charges.items():
+            out[name + "_bytes"] = amount
+            out[name + "_mb"] = round(amount / mb, 1)
         private = process_private_bytes()
         if private is not None:
             out["process_private_mb"] = round(private / mb, 1)
@@ -1265,6 +1356,7 @@ class PandaPet:
 
     def load_character_frames(self, char_key: str) -> None:
         """Approved registry sprites (legacy manifest fallback), see app/sprites.py."""
+        self._cancel_pending_party()
         self.char_key = char_key
         self.sprites.active_member = char_key
         if getattr(self, "_sprite_worker", None) is not None:
@@ -1272,14 +1364,16 @@ class PandaPet:
             self._discard_sprite_jobs(lambda key: key[0] == "desktop")
             if not hasattr(self, "_loop_after"):
                 return
+            # A resize drops every desktop job, including the member still on her way.
+            if getattr(self, "_pending_switch", None) is not None:
+                self._queue_member_switch()
             cached = self.sprites._members.get(char_key)
             if cached is not None:
                 self._apply_prepared_character(cached)
                 return
             self._queue_sprite_job(
                 ("desktop", self._sprite_generation, "member", char_key),
-                lambda result: self._apply_prepared_character(
-                    self.sprites.install_member(char_key, self.root, result)) if result else None,
+                lambda result: self._finish_base_load(char_key, result),
                 prepare_member, self.sprites.preparation_copy(), char_key, urgent=True,
             )
             return
@@ -1287,6 +1381,23 @@ class PandaPet:
         self.flipped_walk_cache.clear()
         if getattr(self, "_desktop_warmup", None) is not None:
             self._schedule_standby_warmup()
+
+    def _finish_base_load(self, char_key: str, result) -> None:
+        """Show the current member's prepared images; keep what is on screen if they failed."""
+        try:
+            if not result or not result[0]:
+                raise ValueError("no prepared images")
+            sprites = self.sprites.install_member(char_key, self.root, result)
+        except Exception:
+            log.exception("base images of %s could not be loaded", char_key)
+            self._base_load_failures += 1
+            # At startup there is nothing to fall back to: an invisible pet looks like a hang.
+            if self._display_sprites.source == "placeholder" and self._base_load_failures <= BASE_LOAD_RETRIES:
+                self._schedule_once_after("base_load_retry", self.window, 2000,
+                                          lambda: self.load_character_frames(self.char_key))
+            return
+        self._base_load_failures = 0
+        self._apply_prepared_character(sprites)
 
     def _render_member(self):
         if getattr(self, "_sprite_worker", None) is not None:
@@ -1307,8 +1418,18 @@ class PandaPet:
 
     def _queue_sprite_job(self, key, callback, prepare, *args, urgent=False) -> bool:
         if key not in self._sprite_callbacks:
-            if not self._sprite_worker.submit(key, prepare, args, urgent=urgent):
+            evicted = []
+            if not self._sprite_worker.submit(key, prepare, args, urgent=urgent, evicted=evicted):
                 return False
+            for dropped in evicted:
+                self._sprite_callbacks.pop(dropped, None)
+                if dropped == getattr(self, "_pending_party", None):
+                    self._pending_party, self._pending_preview = None, False
+                    self._fire_pending_party_abort("interrupted")
+                if dropped[0] == "desktop":
+                    self._pending_action_waiters.pop(dropped[2], None)
+                    if dropped[2] == "switch":
+                        self._schedule_once_after("member_switch", self.window, 200, self._queue_member_switch)
             self._sprite_callbacks[key] = callback
         if "sprite_results" not in self._loop_after:
             self._loop_after["sprite_results"] = self.root.after(16, self._pump_sprite_results)
@@ -1340,6 +1461,109 @@ class PandaPet:
             self._after_widgets["sprite_results"] = self.root
 
     def switch_character(self, char_key: str, mode: str = "manual") -> None:
+        """Bring a member on stage; nothing is committed until her images are ready.
+
+        A cold member is decoded by the worker while the current one stays: ``char_key``,
+        the settings and the rota date change only in ``_commit_switch``, so a failed load
+        leaves everything as it was. The latest request wins.
+        """
+        pending = getattr(self, "_pending_switch", None)
+        if pending is not None and pending.member == char_key:
+            pending.mode, pending.rollover, pending.then = mode, False, None
+            return
+        self._cancel_member_switch()
+        if char_key != self.char_key:
+            if getattr(self, "_sprite_worker", None) is None:
+                try:
+                    self.sprites.load_member(char_key, self.root)
+                except Exception:
+                    log.exception("switch to %s failed; %s stays", char_key, self.char_key)
+                    self._auto_retry_at = time.monotonic() + SWITCH_RETRY_S
+                    return
+            elif char_key not in self.sprites._members:
+                self._cancel_pending_party()   # its decoding would keep her waiting
+                self._pending_switch = _PendingSwitch(char_key, mode)
+                self._queue_member_switch()
+                return
+        self._commit_switch(char_key, mode)
+
+    def _with_member(self, member: str, run: Callable[[], bool]) -> bool:
+        """``run`` once this member is on stage (at once, or after her images arrive)."""
+        if member != self.char_key:
+            self.switch_character(member, mode=self.mode)
+        if member == self.char_key:
+            return run()
+        pending = getattr(self, "_pending_switch", None)
+        if pending is None:
+            return False
+        pending.then = run
+        return True
+
+    def _cancel_member_switch(self) -> None:
+        if getattr(self, "_pending_switch", None) is None:
+            return
+        self._pending_switch = None
+        self._discard_sprite_jobs(lambda key: key[0] == "desktop" and key[2] == "switch")
+        self._cancel_switch_timer()
+
+    def _cancel_switch_timer(self) -> None:
+        after_id = self._loop_after.pop("member_switch", None)
+        if after_id is not None:
+            self._after_widgets.pop("member_switch", self.window).after_cancel(after_id)
+
+    def _queue_member_switch(self) -> None:
+        pending = self._pending_switch
+        if pending is None or getattr(self, "_closing", False):
+            return
+        self._cancel_switch_timer()   # a held result may have been prepared for the old size
+
+        def ready(result):
+            if self._pending_switch is pending:
+                self._finish_member_switch(pending, result)
+
+        if not self._queue_sprite_job(("desktop", self._sprite_generation, "switch", pending.member), ready,
+                                      prepare_member, self.sprites.preparation_copy(), pending.member, urgent=True):
+            self._member_switch_failed(pending)
+
+    def _member_switch_failed(self, pending: _PendingSwitch) -> None:
+        self._pending_switch = None
+        self._auto_retry_at = time.monotonic() + SWITCH_RETRY_S
+        log.error("switch to %s failed; %s stays", pending.member, self.char_key)
+
+    def _finish_member_switch(self, pending: _PendingSwitch, result) -> None:
+        if getattr(self, "_closing", False):
+            return
+        # Prepared, but the stage may be taken meanwhile: standby shows the current member,
+        # and the midnight hand-over also waits for an open menu, a drag or a visit.
+        if (self.standby_overlay is not None or getattr(self, "_standby_resume_pending", False)
+                or (pending.rollover and PandaPet._auto_rollover_blocked(self))):
+            def retry():
+                if self._pending_switch is pending:
+                    self._finish_member_switch(pending, result)
+            self._schedule_once_after("member_switch", self.window, 250, retry)
+            return
+        previous = self.sprites.active_member
+        try:
+            if not result or not result[0]:
+                raise ValueError("no prepared images")
+            self.sprites.active_member = pending.member   # the cache must not evict her on arrival
+            self.sprites.install_member(pending.member, self.root, result)
+        except Exception:
+            log.exception("images of %s could not be installed", pending.member)
+            self.sprites.active_member = previous
+            self._member_switch_failed(pending)
+            return
+        self._pending_switch = None
+        self._commit_switch(pending.member, pending.mode)
+        if pending.then is not None:
+            pending.then()
+
+    def _commit_switch(self, char_key: str, mode: str) -> None:
+        # First: set_member below may start a waiting anniversary, whose scene must stay open.
+        if getattr(self, "_festival_preview_active", False) and hasattr(self, "cancel_festival_preview"):
+            self.cancel_festival_preview()
+        elif hasattr(self, "_close_group_celebration"):
+            self._close_group_celebration()
         if char_key != self.char_key:
             self._swap_satiety(char_key)
         self.mode = mode
@@ -1348,14 +1572,15 @@ class PandaPet:
             self.settings["manual_character"] = char_key
         self.save_settings()
 
+        # The coordinator drops the previous member's actions before the first frame of the
+        # new one is drawn; otherwise that frame could show, and collect, her action.
+        if char_key != self.char_key:
+            self.char_key = char_key
+            self._resolved_action = None
+            self.coord.set_member(char_key)
         self.load_character_frames(char_key)
         if mode == "auto":   # marked once the member is really on stage; a failed load retries
             self._last_auto_date = PandaPet._auto_schedule_today(self)
-        self.coord.set_member(char_key)
-        if getattr(self, "_festival_preview_active", False) and hasattr(self, "cancel_festival_preview"):
-            self.cancel_festival_preview()
-        elif hasattr(self, "_close_group_celebration"):
-            self._close_group_celebration()
         self.build_menu()
         self.frame_idx = 0
         self._refresh_visual_appearance()
@@ -1366,6 +1591,7 @@ class PandaPet:
         self._refresh_fortune_dialog()
         self._refresh_profile_card()
         self._refresh_food_panel()
+        self._refresh_collection_panel()
         self._refresh_settings_panel()
         self._refresh_notification_drawer()
 
@@ -1391,28 +1617,58 @@ class PandaPet:
         self.last_satiety_update = now
         store_satiety(self.runtime, new_member, self.satiety, now)
 
+    def _member_progress(self) -> dict:
+        progress = self.runtime.get("progression", {})
+        if progress.get("version") != progression.VERSION:
+            return {}
+        return progress["members"].get(self.char_key, {})
+
+    def _status_collection(self) -> dict:
+        row = self._member_progress()
+        quotes = member_quote_catalog(self.char_key, self.lang)
+        return dict(
+            affinity_points=row.get("affinity", 0),
+            collected=dict(quotes=len(progression.collected(quotes, row.get("quotes", ()))),
+                           quotes_total=len(quotes), actions=len(row.get("actions", ()))),
+            on_open_collection=self.open_collection_panel,
+        )
+
     def _refresh_status_card(self) -> None:
         """Live-refresh the status card if it is open."""
-        if not self.status_card:
+        card = self.status_card
+        if card is None:
             return
         try:
-            if self.status_card.window.winfo_exists():
-                self.status_card.refresh(
+            if card.window.winfo_exists():
+                card.refresh(
                     char_key=self.char_key,
                     char_name=self.get_active_name(),
                     badge_desc=str(get_member_badge(self.char_key, self.lang)),
                     passion_points=self.runtime.get("cheer_passion", 0),
+                    **self._status_collection(),
                     companion_start_time=self.companion_start_time,
                     feed_count=self.feed_count,
                     lang=self.lang,
                     total_companion_seconds=self.get_total_companion_seconds(),
                     satiety=self.satiety,
                 )
-            else:
-                self.status_card = None
+                return
         except Exception:
             log.exception("status card refresh failed")
-            self.status_card = None
+        _retire_panel(self, "status_card", card)
+
+    def _refresh_collection_panel(self) -> None:
+        """Live-refresh the collection panel if it is open; drop stale references."""
+        panel = getattr(self, "collection_panel", None)
+        if panel is None:
+            return
+        try:
+            if getattr(panel, "_closed", False) is not True and panel.window.winfo_exists():
+                panel.refresh()
+                return
+        except Exception:
+            log.exception("collection panel refresh failed")
+        _retire_panel(self, "collection_panel", panel)
 
     def _refresh_birthday_dialog(self) -> None:
         """Live-refresh birthday dialog if open."""
@@ -1461,17 +1717,15 @@ class PandaPet:
             self.profile_card = None
 
     def switch_to_auto_schedule(self) -> None:
-        self.mode = "auto"
-        self.settings["mode"] = "auto"
-        self.save_settings()
         char_key = self.get_auto_character()
         self.switch_character(char_key, mode="auto")
 
     def _auto_rollover_blocked(self) -> bool:
-        """Swapping the member now would break a scene: standby, cameo, drag, festival."""
+        """Swapping the member now would break a scene: standby, open menu, cameo, drag, festival."""
         coord = getattr(self, "coord", None)
         return bool(
             getattr(self, "standby_overlay", None) is not None
+            or getattr(self, "_menu_active", False)
             or getattr(self, "_standby_resume_pending", False)
             or getattr(self, "_desktop_was_locked", False)
             or getattr(self, "dragging", False)
@@ -1494,10 +1748,16 @@ class PandaPet:
             return False
         if PandaPet._auto_rollover_blocked(self):
             return False
+        if (getattr(self, "_pending_switch", None) is not None
+                or time.monotonic() < getattr(self, "_auto_retry_at", 0.0)):
+            return False
         target = self.get_auto_character()
         if target != self.char_key:
             self.switch_character(target, mode="auto")   # also marks _last_auto_date
-            return True
+            pending = getattr(self, "_pending_switch", None)
+            if pending is not None:
+                pending.rollover = True
+            return self.char_key == target
         self._last_auto_date = today
         self.build_menu()   # the menu's weekday label still names yesterday
         return False
@@ -1550,6 +1810,8 @@ class PandaPet:
         speaker: str | None = None,
         anchor_size: tuple[int, int] | None = None,
         origin: str = "pet",
+        quote_id: str = "",
+        on_click: Callable[[], None] | None = None,
     ) -> bool:
         """Offer a speech bubble to the priority queue; returns True if shown now.
 
@@ -1557,6 +1819,11 @@ class PandaPet:
         reminders) wait their turn instead of overwriting each other; lower
         priority chatter is dropped when the stage is busy.
         """
+        if quote_id:
+            duration_ms = max(duration_ms, reading_time_ms(msg))
+            # A quote may wait in the queue across a member switch.
+            if speaker is None:
+                speaker = self.char_key
         if getattr(self, "_batch_depth", 0) > 0:
             self._batch_last_toast = (
                 (msg,),
@@ -1565,6 +1832,7 @@ class PandaPet:
                     "sub_badge": sub_badge, "badge_text": badge_text, "priority": priority,
                     "kind": kind, "anchor": anchor, "speaker": speaker,
                     "anchor_size": anchor_size, "origin": origin,
+                    "quote_id": quote_id, "on_click": on_click,
                 },
             )
             return True
@@ -1581,6 +1849,8 @@ class PandaPet:
             speaker=speaker,
             anchor_size=anchor_size,
             origin=origin,
+            quote_id=quote_id,
+            on_click=on_click,
         )
         if self.speech.offer(req) is not SpeechDecision.SHOW:
             return False
@@ -1589,6 +1859,12 @@ class PandaPet:
 
     def _render_bubble(self, req: SpeechRequest) -> None:
         """Displays a cute speech bubble above the pet, clamped to screen bounds."""
+        # A milestone may have queued behind another bubble before the pet
+        # was hidden or the user opened the collection independently.
+        if req.kind == "collection.milestone" and (self.collection_panel or not self._pet_is_visible()):
+            self.speech.closed()
+            self._schedule_once_after("speech_pump", self.window, 400, self._pump_speech)
+            return
         self._close_bubble_window()
         msg, duration_ms, header = req.text, req.duration_ms, req.header
         sub_badge, badge_text = req.sub_badge, req.badge_text
@@ -1651,10 +1927,13 @@ class PandaPet:
             notify_style=self.settings.get("notify_bubble_style", "banner") if is_relay else "standard",
             notify_tag=t("notify_sticky_tag", self.lang) if is_relay else "",
             on_close=lambda: self._on_bubble_closed(bubble),
+            on_click=req.on_click,
         )
         self.active_bubble = bubble
         PandaPet._apply_cursor_to_panel(self, bubble)
         self.ensure_topmost()
+        if req.quote_id:
+            self._collect(speaker, datetime.date.today(), quote_id=req.quote_id)
 
     def _on_bubble_closed(self, bubble: KawaiiSpeechBubble) -> None:
         """Bubble timed out or was clicked; the next queued bubble follows shortly."""
@@ -1758,21 +2037,29 @@ class PandaPet:
             played = self._play_reaction(reactions, "feed", FEED_REACTION_S, first=(f"feed_{food_id}", *specific))
         if not played:
             self.trigger_cheer(cycles=3 if is_fav else 2, kind="feed")
-        total_p = self.runtime["cheer_passion"]
-        lvl, tier_title = get_passion_tier(total_p, lang=self.lang)
+        # The food log save must succeed before awarding today's point. Confirm
+        # the progression commit before announcing a gain, including on retries.
+        row = PandaPet._member_progress(self)
+        today = datetime.date.today()
+        earned = False
+        if (saved and not is_disliked and row.get("fed_day", 0) < today.toordinal()
+                and self.runtime.get("progression", {}).get("version") == progression.VERSION):
+            self._collect(self.char_key, today, fed=True)
+            self._flush_collection()
+            row = self._member_progress()
+            earned = row.get("fed_day") == today.toordinal()
+        _, tier_title = get_affinity_tier(row.get("affinity", 0), lang=self.lang)
+        badge_text = f"+1♥ ({tier_title})" if earned else f"({tier_title})"
 
         if is_disliked:
             header = t("feed_disliked_header", self.lang, food=food_name)
             badge_text = t("feed_disliked_badge", self.lang)
         elif full_line:
             header = t("feed_full_drink_header", self.lang, food=food_name)
-            badge_text = f"+{passion_gain}🔥 ({tier_title})"
         elif is_fav:
             header = t("feed_fav_header", self.lang, food=food_name)
-            badge_text = f"+{passion_gain}🔥 ({tier_title})"
         else:
             header = t("feed_header", self.lang, food=food_name)
-            badge_text = f"+{passion_gain}🔥 ({tier_title})"
 
         self._toast(
             reaction,
@@ -1793,23 +2080,27 @@ class PandaPet:
 
     def show_status_card(self) -> None:
         self.record_activity()
-        if self.status_card:
-            try:
-                if self.status_card.window.winfo_exists():
-                    self.status_card.window.deiconify()
-                    self.status_card.window.lift()
+        card = self.status_card
+        if card is not None:
+            self._refresh_status_card()
+            if self.status_card is card:
+                try:
+                    card.window.deiconify()
+                    card.window.lift()
                     return
-            except Exception:
-                pass
-            self.status_card = None
+                except tk.TclError:
+                    _retire_panel(self, "status_card", card)
+            if self.status_card is not None:
+                return
 
         badge_desc = str(get_member_badge(self.char_key, self.lang))
-        self.status_card = PandaStatusCard(
+        card = PandaStatusCard(
             parent=self.window,
             char_key=self.char_key,
             char_name=self.get_active_name(),
             badge_desc=badge_desc,
             passion_points=self.runtime.get("cheer_passion", 0),
+            **self._status_collection(),
             companion_start_time=self.companion_start_time,
             feed_count=self.feed_count,
             anchor_x=self.x,
@@ -1817,16 +2108,118 @@ class PandaPet:
             lang=self.lang,
             total_companion_seconds=self.get_total_companion_seconds(),
             satiety=self.satiety,
-            on_close=self._on_status_card_closed,
         )
+        self.status_card = card
+        card.on_close = lambda ref=weakref.ref(card): self._on_status_card_closed(ref())
         try:
             self.status_card.window.lift()
         except Exception:
             pass
         PandaPet._apply_cursor_to_panel(self, self.status_card)
 
-    def _on_status_card_closed(self) -> None:
-        self.status_card = None
+    def _on_status_card_closed(self, card) -> None:
+        if self.status_card is card:
+            self.status_card = None
+
+    def _collect(self, member, today, **discovery) -> None:
+        if not self._persist_ok or getattr(self, "_closing", False):
+            return
+        progress = self._pending_progress or self.runtime["progression"]
+        candidate = progression.advance(progress, member, today, **discovery)
+        if candidate is progress:
+            return
+        # Coalesce discoveries from the same event. Keep disk writes out of frame presentation.
+        if self._pending_progress is None:
+            self._pending_milestone_tabs = {}
+            self._schedule_once_after("collection_save", self.window, 1, self._flush_collection)
+        # Remember which discovery crossed the threshold when a frame and a
+        # quote arrive in the same batch, even across a failed save.
+        old = progress["members"].get(member, {})
+        new = candidate["members"][member]
+        if progression.milestone(_discovery_count(old), _discovery_count(new)) is not None:
+            tab = "actions" if len(new["actions"]) > len(old.get("actions", ())) else "quotes"
+            self._pending_milestone_tabs[member] = tab
+        self._pending_progress = candidate
+
+    def _flush_collection(self) -> None:
+        candidate = self._pending_progress
+        if candidate is None:
+            return
+        try:
+            self.store.save_runtime({**self.runtime, "progression": candidate})
+        except Exception as error:
+            log.exception("saving collection failed")
+            self._persist_errors.append(("persist_save_failed", str(error)))
+            self._schedule_once_after("collection_save", self.window, 60000, self._flush_collection)
+            return
+        previous = self.runtime["progression"]
+        self._pending_progress = None
+        tabs, self._pending_milestone_tabs = getattr(self, "_pending_milestone_tabs", {}), {}
+        self.runtime["progression"] = candidate
+        if getattr(self, "_closing", False):
+            return
+        if getattr(self, "status_card", None):
+            self._refresh_status_card()
+        self._refresh_collection_panel()
+        if self.collection_panel is not None:
+            return
+        for member, row in candidate["members"].items():
+            old = previous["members"].get(member, {})
+            mark = progression.milestone(_discovery_count(old), _discovery_count(row))
+            if mark is None:
+                continue
+            tab = tabs.get(member, "quotes" if len(row["quotes"]) > len(old.get("quotes", ())) else "actions")
+            kind = t("collection_" + tab, self.lang)
+            self._toast(t("collection_milestone", self.lang, kind=kind, count=mark),
+                        priority=Priority.SYSTEM, kind="collection.milestone", speaker=member,
+                        on_click=partial(self.open_collection_panel, tab, member))
+
+    def _collect_visible_frame(self) -> None:
+        # A queued animation, a placeholder or the previous member during an
+        # asynchronous switch must never unlock the requested action.
+        action = self._resolved_action
+        if not action:
+            return
+        today = datetime.date.today()
+        key = (self.char_key, action, today)
+        if key == self._last_discovery_frame or not self._pet_is_visible():
+            return
+        if self.standby_overlay is not None or getattr(self, "_desktop_was_locked", False):
+            return
+        if action in STATES:
+            sprites = self._render_member()
+            if sprites.member != self.char_key or sprites.source == "placeholder":
+                return
+            if sprites.source != "registry" or not available_actions(self.sprites, self.char_key, (action,)):
+                action = ""
+        self._last_discovery_frame = key
+        self._collect(self.char_key, today, action=action)
+
+    def open_collection_panel(self, tab: str | None = None, member: str | None = None) -> None:
+        """``member``: whose collection to show; default (or the pet herself) follows the pet."""
+        self.record_activity()
+        panel = self.collection_panel
+        if panel is not None:
+            try:
+                if getattr(panel, "_closed", False) is not True and panel.window.winfo_exists():
+                    if member is not None:
+                        panel.view(member)
+                    if tab is not None:
+                        panel.select(tab)
+                    else:
+                        panel.refresh()
+                    panel.window.deiconify()
+                    panel.window.lift()
+                    self._lift_bubble()
+                    return
+            except Exception:
+                log.exception("collection panel reopen failed")
+            _retire_panel(self, "collection_panel", panel)
+            if self.collection_panel is not None:
+                return
+        from app.collection_panel import CollectionPanel
+        self.collection_panel = CollectionPanel(self, tab=tab, member=member)
+        PandaPet._apply_cursor_to_panel(self, self.collection_panel)
 
     def open_food_panel(self) -> None:
         self.record_activity()
@@ -2057,6 +2450,7 @@ class PandaPet:
             duration_ms=6000,
             priority=priority,
             kind="reminder.sedentary",
+            speaker=self.char_key,
         )
 
     def toggle_notify_relay(self) -> None:
@@ -2128,7 +2522,7 @@ class PandaPet:
         panel_widgets: list[Any] = []
         for attr in (
             "status_card", "profile_card", "birthday_dialog",
-            "food_panel", "settings_panel", "notification_drawer", "pink_menu",
+            "food_panel", "collection_panel", "settings_panel", "notification_drawer", "pink_menu",
             "active_bubble", "fortune_dialog", "group_celebration", "cameo_window",
             "anniversary_scene", "dome_preview", "new_year_clock",
         ):
@@ -2515,6 +2909,25 @@ class PandaPet:
                 except tk.TclError:
                     pass
 
+    def _warm_festival_menu(self) -> None:
+        if (not getattr(self, "_desktop_warmup", None) or self.standby_overlay is not None
+                or getattr(self, "_closing", False) or self._pending_party is not None):
+            return
+        now = time.monotonic()
+        stamp = (self.char_key, self.sprites.display_px)
+        last_at = getattr(self, "_last_festival_menu_warm_at", 0.0)
+        if getattr(self, "_last_festival_menu_warm_key", None) == stamp and (now - last_at) < 15.0:
+            return
+        self._last_festival_menu_warm_at = now
+        self._last_festival_menu_warm_key = stamp
+        today = self.calendar.clock.now().date() if hasattr(self, "calendar") else datetime.date.today()
+        self._desktop_warmup.schedule(
+            RES_ROOT, self.sprites.display_px, 1, 1, active_scene="festival_menu",
+            today=today, active_member=self.char_key, binary_alpha=self.sprites.binary_alpha,
+            edge_refine=self.sprites.edge_refine, registry=self.sprites.registry,
+            busy_check=lambda: self._pending_party is not None or self.dragging,
+        )
+
     def _start_desktop_warmup(self) -> None:
         self._loop_after.pop("desktop_warmup", None)
         if getattr(self, "_closing", False) or getattr(self, "standby_overlay", None) is not None:
@@ -2592,6 +3005,8 @@ class PandaPet:
         self._stop_cameo()  # screen gets covered: no exit animation needed
         self._close_bubble_window()
         self._close_food_panel()
+        if getattr(self, "collection_panel", None):
+            self.collection_panel.close()
         self._close_settings_panel()
         self._close_group_celebration()
         self._close_new_year_clock()
@@ -2635,7 +3050,7 @@ class PandaPet:
             lang=self.lang,
             frames=self.frames,
             flipped_walk_frames=flipped_walks,
-            passion_points=self.runtime.get("cheer_passion", 0),
+            passion_points=self._member_progress().get("affinity", 0),
             companion_minutes=minutes,
             on_close=self.on_standby_closed,
             lock_on_exit=self.settings.get("standby_lock_workstation", True) if scene is None else False,
@@ -2686,11 +3101,55 @@ class PandaPet:
             return
         self._schedule_once_after("memory_reclaim", window, delay_ms, self._reclaim_memory)
 
-    def _reclaim_memory(self) -> None:
+    def _idle_trim(self, now=None, *, source_s=IDLE_SOURCE_TRIM_S, action_s=IDLE_ACTION_TRIM_S):
+        """Run each stage once per idle interval, using the existing one-second clock."""
+        idle = (time.time() if now is None else now) - self.last_user_activity
+        stage = 2 if idle >= action_s else 1 if idle >= source_s else 0
+        if stage <= getattr(self, "_trim_stage", 0):
+            return
+        if any(getattr(self, name, None) is not None for name in (
+            "standby_overlay", "group_celebration", "_pending_party", "fortune_dialog",
+            "anniversary_scene", "dome_preview", "cameo_window",
+        )) or self.dragging or self._menu_active or getattr(self, "_closing", False):
+            return
+        self._reclaim_memory(stage)
+        self._trim_stage = stage
+
+    def _trim_inactive_actions(self):
+        """Keep the current look (both directions) without starting any sprite jobs."""
+        shown = self._shown_action
+        actions = self._actions()
+        actions.drop(lambda key: key[:2] != (self.char_key, shown))
+        keep = set()
+        for key in actions.keys():
+            entry = actions.peek(key)
+            if entry is not None:
+                keep.update(map(id, entry.pil))
+        if not shown:
+            member = self._render_member()
+            state = self.state
+            name = getattr(self, "current_walk_action", "walk") if state == "walk" else state
+            for frames in (member._pil, member._flipped_pil):
+                keep.update(map(id, frames.get(name, ())))
+        for key, (_, ref) in list(self._ulw_composed_cache.items()):
+            if ref() is None or key[0] not in keep:
+                del self._ulw_composed_cache[key]
+
+    def _reclaim_memory(self, stage=0) -> None:
         if getattr(self, "_closing", False):
             return
         if getattr(self, "standby_overlay", None) is None:
             trim_fitted_wallpapers(keep=1)
+        if stage >= 1:
+            from app.fortune_room import clear_theater_cache
+            from app.sprite_polish import clear_source_cache
+            if self.sprites.cache is not None:
+                self.sprites.cache.clear_cache()
+            clear_source_cache()
+            clear_theater_cache()
+            self._celebration_photos.clear()
+        if stage >= 2:
+            self._trim_inactive_actions()
         gc.collect()
 
     def _reset_restore_counters(self) -> None:
@@ -2843,6 +3302,7 @@ class PandaPet:
         self._tray_restore_failures = 0
         self.trigger_cheer(cycles=2, kind="tray.wake")
         self._toast(t("welcome_back", self.lang), duration_ms=2500)
+        self._schedule_festival_welcome(delay_ms=1500)
 
     show_and_lift_pet = show_from_tray
 
@@ -2859,8 +3319,15 @@ class PandaPet:
         self._refresh_fortune_dialog()
         self._refresh_profile_card()
         self._refresh_food_panel()
+        self._refresh_collection_panel()
         self._refresh_settings_panel()
         self._refresh_notification_drawer()
+        debug = getattr(self, "debug_panel", None)
+        if debug is not None and not getattr(debug, "_closed", False) and hasattr(debug, "set_language"):
+            try:
+                debug.set_language(lang)
+            except Exception:
+                log.exception("debug panel language refresh failed")
         self._toast(t("lang_switched_toast", self.lang), duration_ms=2000)
 
     def set_bubble_theme(self, theme_key: str) -> None:
@@ -2975,7 +3442,8 @@ class PandaPet:
         return duration if self.coord.submit(req).accepted else 0.0
 
     def _auto_show_busy(self) -> bool:
-        return (self.group_celebration is not None or self.anniversary_scene is not None
+        return (getattr(self, "_pending_party", None) is not None
+                or self.group_celebration is not None or self.anniversary_scene is not None
                 or self.new_year_clock is not None or self.cameo_window is not None)
 
     def _maybe_signature_action(self, now: float) -> float:
@@ -3142,10 +3610,14 @@ class PandaPet:
         )
 
     def is_festival_preview_active(self) -> bool:
-        return bool(getattr(self, "_festival_preview_active", False) and self.group_celebration is not None)
+        return bool(getattr(self, "_pending_preview", False) or
+                    (getattr(self, "_festival_preview_active", False) and self.group_celebration is not None))
 
     def cancel_festival_preview(self) -> bool:
         """Stop an active manual holiday preview and restore today's real costume or everyday pose."""
+        if getattr(self, "_pending_preview", False):
+            self._cancel_pending_party()
+            return True
         was_preview = bool(getattr(self, "_festival_preview_active", False))
         if not was_preview:
             return False
@@ -3230,10 +3702,9 @@ class PandaPet:
             log.exception("new year clock failed")
             self.new_year_clock = None
             if self._ny_pending_clock_year is not None:
-                self._new_year_celebrated = True
-                self._new_year_celebrated_year = self._ny_pending_clock_year
+                year = self._ny_pending_clock_year
                 self._ny_pending_clock_year = None
-                self._celebrate_new_year(mark_welcome=True)
+                self._celebrate_new_year(mark_welcome=True, target_year=year)
             else:
                 self._celebrate_new_year(is_preview=True)
         else:
@@ -3241,12 +3712,11 @@ class PandaPet:
 
     def _on_new_year_clock_done(self) -> None:
         self.new_year_clock = None
-        real_event = self._ny_pending_clock_year is not None
+        year = self._ny_pending_clock_year
+        real_event = year is not None
         if real_event:
-            self._new_year_celebrated = True
-            self._new_year_celebrated_year = self._ny_pending_clock_year
             self._ny_pending_clock_year = None
-        self._celebrate_new_year(mark_welcome=real_event, is_preview=not real_event)
+        self._celebrate_new_year(mark_welcome=real_event, is_preview=not real_event, target_year=year)
 
     def _close_new_year_clock(self) -> None:
         self._ny_pending_clock_year = None
@@ -3256,19 +3726,39 @@ class PandaPet:
 
     def _new_year_look(self, member: str) -> str:
         """Prefer dedicated Jan 1 costume when approved, else lightstick cheer (never Lunar NY hanbok)."""
-        return NEW_YEAR.action if self._action_frames(member, NEW_YEAR.action) is not None else CHEER_LIGHTSTICK_ACTION
+        return NEW_YEAR.action if available_actions(self.sprites, member, (NEW_YEAR.action,)) else CHEER_LIGHTSTICK_ACTION
 
-    def _celebrate_new_year(self, *, mark_welcome: bool = False, is_preview: bool = False) -> None:
-        if mark_welcome:
-            today = self.calendar.clock.now().date() if hasattr(self, "calendar") else datetime.date.today()
-            pair = festival_occurrence_key(today)
-            if pair is not None and pair[0] is NEW_YEAR:
-                self._mark_festival_welcome_seen(pair[1])
-        self.celebrate_together(
-            host_action=self._new_year_look(self.char_key),
-            guest_action=self._new_year_look,
-            is_preview=is_preview,
-        )
+    def _schedule_new_year_retry(self, *, mark_welcome: bool, target_year: int | None, delay_ms: int = 1500) -> None:
+        if (getattr(self, "_closing", False) or not hasattr(self, "window")
+                or not hasattr(self, "_loop_after")):
+            return
+        try:
+            if not self.window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        old = self._loop_after.pop("new_year_retry", None)
+        if old is not None:
+            try:
+                self.window.after_cancel(old)
+            except Exception:
+                pass
+        def _run_retry() -> None:
+            self._loop_after.pop("new_year_retry", None)
+            self._celebrate_new_year(mark_welcome=mark_welcome, is_preview=False, target_year=target_year)
+
+        self._loop_after["new_year_retry"] = self.window.after(delay_ms, _run_retry)
+
+    def _toast_party_load_failed(self) -> None:
+        msg = {
+            "zh_TW": "暫時無法載入此慶祝動作，請稍後再試 🐼",
+            "ko": "축하 동작을 불러오지 못했어요. 잠시 후 다시 시도해 주세요 🐼",
+            "en": "Could not load this celebration right now. Please try again 🐼",
+        }.get(self.lang, "暫時無法載入此慶祝動作，請稍後再試 🐼")
+        self._toast(msg, duration_ms=3000)
+
+    def _celebrate_new_year(self, *, mark_welcome: bool = False, is_preview: bool = False,
+                            target_year: int | None = None) -> None:
         ny_speeches = {
             "zh_TW": "🎆 5... 4... 3... 2... 1... 跨年快樂！🎉✨\nApink 全員祝最親愛的粉熊：新的一年健康平安、心想事成！永遠在一起～💖",
             "ko": "🎆 5... 4... 3... 2... 1... 새해 복 많이 받으세요! 🎉✨\n에이핑크가 판다의 새로운 한 해를 온 마음으로 응원해요! 사랑해요～💖",
@@ -3280,7 +3770,55 @@ class PandaPet:
             "ko": "🎆 새해 카운트다운 스페셜",
             "en": "🎆 New Year's Eve Countdown",
         }.get(self.lang, "🎆 跨年特別歡呼倒數")
-        self._toast(speech, duration_ms=8000, header=header, badge_text="Happy New Year 🎆")
+        today = self.calendar.clock.now().date() if hasattr(self, "calendar") else datetime.date.today()
+        eff_year = target_year if target_year is not None else today.year
+        fail_key = f"new_year:{eff_year}"
+        if not is_preview:
+            seen = self.runtime.get("festival_welcome_seen")
+            if (self._new_year_celebrated_year == eff_year
+                    or getattr(self, "_new_year_celebrated", False)
+                    or (mark_welcome and isinstance(seen, dict) and seen.get(fail_key))):
+                return
+            if getattr(self, "_festival_fail_counts", {}).get(fail_key, 0) >= 3:
+                return
+            if not self._pet_is_visible():
+                return
+            if (self.coord.mode is not GlobalMode.NORMAL or self.dragging
+                    or getattr(self, "standby_overlay", None) is not None
+                    or self._auto_show_busy()):
+                self._schedule_new_year_retry(mark_welcome=mark_welcome, target_year=eff_year, delay_ms=1500)
+                return
+
+        def ready():
+            if not is_preview:
+                self._new_year_celebrated = True
+                self._new_year_celebrated_year = eff_year
+                fails = getattr(self, "_festival_fail_counts", None)
+                if isinstance(fails, dict):
+                    fails.pop(fail_key, None)
+            if mark_welcome:
+                cur = self.calendar.clock.now().date() if hasattr(self, "calendar") else datetime.date.today()
+                pair = festival_occurrence_key(cur)
+                if pair is not None and pair[0] is NEW_YEAR:
+                    self._mark_festival_welcome_seen(pair[1])
+            self._toast(speech, duration_ms=8000, header=header, badge_text="Happy New Year 🎆")
+
+        def on_abort(reason: str) -> None:
+            if is_preview or getattr(self, "_closing", False):
+                return
+            if reason == "failed":
+                fails = self.__dict__.setdefault("_festival_fail_counts", {})
+                fails[fail_key] = fails.get(fail_key, 0) + 1
+                if fails[fail_key] >= 3:
+                    log.warning("auto new year celebration aborted after %d load failures", fails[fail_key])
+                    return
+            if not self._pet_is_visible():
+                return
+            self._schedule_new_year_retry(mark_welcome=mark_welcome, target_year=eff_year, delay_ms=1500)
+
+        self.celebrate_together(host_action=self._new_year_look(self.char_key), guest_action=self._new_year_look,
+                                is_preview=is_preview, on_ready=ready,
+                                on_abort=None if is_preview else on_abort)
 
     def _check_new_year_countdown(self) -> None:
         """Countdown system for Dec 31st 23:30 ~ Jan 1st missed-midnight catchup."""
@@ -3332,11 +3870,12 @@ class PandaPet:
             if (self._new_year_celebrated_year != target_year
                     and not getattr(self, "_new_year_celebrated", False)
                     and not (isinstance(seen, dict) and seen.get(f"new_year:{target_year}"))
+                    and getattr(self, "_festival_fail_counts", {}).get(f"new_year:{target_year}", 0) < 3
+                    and "new_year_retry" not in getattr(self, "_loop_after", {})
                     and self.new_year_clock is None):
-                if self.coord.mode is GlobalMode.NORMAL and not self.dragging:
-                    self._new_year_celebrated = True
-                    self._new_year_celebrated_year = target_year
-                    self._celebrate_new_year(mark_welcome=True)
+                if (self.coord.mode is GlobalMode.NORMAL and not self.dragging
+                        and not self._auto_show_busy() and self._pet_is_visible()):
+                    self._celebrate_new_year(mark_welcome=True, target_year=target_year)
 
     def _mark_festival_welcome_seen(self, occ_key: str) -> None:
         pending = self._loop_after.pop("festival_welcome", None)
@@ -3386,13 +3925,14 @@ class PandaPet:
         seen = self.runtime.get("festival_welcome_seen")
         if isinstance(seen, dict) and seen.get(occ_key):
             return False
+        if getattr(self, "_festival_fail_counts", {}).get(occ_key, 0) >= 3:
+            return False
+        if not self._pet_is_visible():
+            return False
         if self.coord.mode is GlobalMode.CAMEO or self.dragging or self._auto_show_busy():
             self._schedule_festival_welcome(delay_ms=1500)
             return False
-        self._mark_festival_welcome_seen(occ_key)
         if festival is NEW_YEAR:
-            self._new_year_celebrated = True
-            self._new_year_celebrated_year = today.year
             host_action = self._new_year_look(self.char_key)
             guest_action = self._new_year_look
         elif festival is CHRISTMAS:
@@ -3401,41 +3941,138 @@ class PandaPet:
         else:
             host_action = festival.action
             guest_action = festival.action
-        self.celebrate_together(duration_ms=4500, host_action=host_action, guest_action=guest_action)
-        fest_name = t(f"festival_name_{festival.key}", self.lang)
-        self._toast(
-            festival_greeting(festival.key, self.char_key, self.lang)
-            or t("festival_welcome_msg", self.lang, festival=fest_name),
-            duration_ms=4500,
-            header=t("festival_welcome_title", self.lang),
-        )
+
+        def ready():
+            if festival is NEW_YEAR:
+                self._new_year_celebrated = True
+                self._new_year_celebrated_year = today.year
+            fails = getattr(self, "_festival_fail_counts", None)
+            if isinstance(fails, dict):
+                fails.pop(occ_key, None)
+            self._mark_festival_welcome_seen(occ_key)
+            fest_name = t(f"festival_name_{festival.key}", self.lang)
+            self._toast(festival_greeting(festival.key, self.char_key, self.lang)
+                        or t("festival_welcome_msg", self.lang, festival=fest_name),
+                        duration_ms=4500, header=t("festival_welcome_title", self.lang))
+
+        def on_abort(reason: str) -> None:
+            if getattr(self, "_closing", False):
+                return
+            if reason == "failed":
+                fails = self.__dict__.setdefault("_festival_fail_counts", {})
+                fails[occ_key] = fails.get(occ_key, 0) + 1
+                if fails[occ_key] >= 3:
+                    log.warning("festival welcome %s aborted after %d load failures", occ_key, fails[occ_key])
+                    return
+            if not self._pet_is_visible():
+                return
+            self._schedule_festival_welcome(delay_ms=1500)
+
+        def still_valid() -> bool:
+            """The pictures load in the background: midnight or the switch may have ended the festival."""
+            now = festival_occurrence_key(self.calendar.clock.now().date() if hasattr(self, "calendar")
+                                          else datetime.date.today())
+            return (bool(self.settings.get("festival_auto_enabled", True))
+                    and now is not None and now[1] == occ_key)
+
+        self.celebrate_together(duration_ms=4500, host_action=host_action, guest_action=guest_action,
+                                on_ready=ready, on_abort=on_abort, still_valid=still_valid)
         return True
+
+    def _fire_pending_party_abort(self, reason: str) -> None:
+        abort = getattr(self, "_pending_party_abort", None)
+        self._pending_party_abort = None
+        if abort is not None and not getattr(self, "_closing", False):
+            try:
+                abort(reason)
+            except Exception:
+                log.exception("pending party abort handler failed")
+
+    def _cancel_pending_party(self, reason: str = "interrupted"):
+        key = getattr(self, "_pending_party", None)
+        if key is not None:
+            self._pending_party = None
+            self._pending_preview = False
+            self._discard_sprite_jobs(lambda job: job == key)
+            self._fire_pending_party_abort(reason)
 
     def celebrate_together(self, duration_ms: int = 8000, host_action: str = BIRTHDAY_ACTION,
                            guest_action=BIRTHDAY_ACTION, secret_visitor: bool = False,
                            is_preview: bool = False,
-                           on_ready: Callable[[], None] | None = None) -> None:
+                           on_ready: Callable[[], None] | None = None,
+                           on_abort: Callable[[str], None] | None = None,
+                           still_valid: Callable[[], bool] | None = None) -> None:
         """The pet plays host_action and the other four join her (guest_action may pick per member).
 
         The host keeps her costume as long as her guests do: a hanbok pose alone would end
         after a few seconds and leave her in everyday clothes beside four guests in hanbok.
         """
-        if getattr(self, "_sprite_worker", None) is not None:
-            for action in (host_action, CHEER_LIGHTSTICK_ACTION):
-                if self._action_frames(self.char_key, action) is not None:
-                    break
-                if self._defer_action(self.char_key, action, lambda: self.celebrate_together(
-                        duration_ms, host_action, guest_action, secret_visitor, is_preview, on_ready=on_ready)):
-                    return
         self._close_group_celebration()
+        if getattr(self, "_sprite_worker", None) is None:
+            self._show_party(duration_ms, host_action, guest_action, secret_visitor, is_preview, on_ready,
+                             on_abort=on_abort)
+            return
+        host, generation = self.char_key, self._sprite_generation
+        key = ("desktop", generation, "party", object())
+        roster = [(m, guest_action(m) if callable(guest_action) else guest_action)
+                  for m in MEMBER_KEYS if m != host]
+        if secret_visitor:
+            roster.insert(0, (None, SECRET_VISITOR_ACTION))
+        area = self.desktop.work_area_for_point(self.x + self.width // 2, self.y + self.height // 2)
+        self._pending_party, self._pending_preview = key, is_preview
+        self._pending_party_abort = on_abort
+
+        def ready(batch):
+            if self._pending_party != key:
+                return
+            self._pending_party, self._pending_preview = None, False
+            abort = getattr(self, "_pending_party_abort", None)
+            self._pending_party_abort = None
+            if getattr(self, "_closing", False):
+                return
+            if (generation != self._sprite_generation or host != self.char_key
+                    or self.standby_overlay is not None or self.dragging
+                    or not self._pet_is_visible()
+                    or (still_valid is not None and not still_valid())):
+                if abort is not None:
+                    abort("interrupted")
+                return
+            if batch is None:
+                if abort is not None:
+                    abort("failed")
+                elif is_preview:
+                    self._toast_party_load_failed()
+                return
+            for loaded, scale in ((batch.host, 1.0), (batch.scaled_host, batch.scale)):
+                if loaded is not None:
+                    entry = ActionEntry(loaded.frames, loaded.frame_ms, loaded.offset, self.root)
+                    self._actions().put(self._async_action_key(host, loaded.action, scale=scale), entry)
+            self._host_party_scale = batch.scale
+            self._show_party(duration_ms, batch.host.action, guest_action, secret_visitor,
+                             is_preview, on_ready, batch, on_abort=abort)
+
+        if not self._queue_sprite_job(key, ready, prepare_party, self.sprites.preparation_copy(),
+                                      host, host_action, CHEER_LIGHTSTICK_ACTION, tuple(roster),
+                                      (self.x, self.width), (area.left, area.right), urgent=True):
+            self._pending_party, self._pending_preview = None, False
+            self._fire_pending_party_abort("failed")
+
+    def _show_party(self, duration_ms, host_action, guest_action, secret_visitor, is_preview, on_ready,
+                    prepared=None, on_abort: Callable[[str], None] | None = None):
         self._festival_preview_active = bool(is_preview)
         hold_s = duration_ms / 1000.0
-        if (not self.trigger_special_action(host_action, kind="celebrate.together", hold_s=hold_s)
-                and not self.trigger_special_action(CHEER_LIGHTSTICK_ACTION, kind="celebrate.together",
-                                                    hold_s=hold_s)):
-            self.trigger_cheer(cycles=3)
-        # Compute host's expanded bounds and warm host frames before opening guests so the host
-        # does not dance solo while the four guest windows are still decoding.
+        if not self.trigger_special_action(host_action, kind="celebrate.together", hold_s=hold_s):
+            if prepared is not None:
+                self._festival_preview_active = False
+                self._set_host_party_scale(1.0)
+                if on_abort is not None:
+                    on_abort("failed")
+                elif is_preview:
+                    self._toast_party_load_failed()
+                return
+            if not self.trigger_special_action(CHEER_LIGHTSTICK_ACTION, kind="celebrate.together", hold_s=hold_s):
+                self.trigger_cheer(cycles=3)
+        # The synchronous compatibility path computes its own layout from the visible host.
         shown = self._visual_action()
         facing = self._visual_facing(shown)
         pad = (0, 0, 0, 0)
@@ -3458,6 +4095,7 @@ class PandaPet:
                 host_bounds=host_bounds,
                 photo_cache=getattr(self, "_celebration_photos", None),
                 on_placed=self._on_group_celebration_placed, stagger=False,
+                prepared=prepared,
                 use_layered=getattr(self, "_use_ulw", None),
             )
             PandaPet._apply_cursor_to_panel(self, self.group_celebration)
@@ -3465,13 +4103,17 @@ class PandaPet:
             log.exception("group celebration failed")
             self.group_celebration = None
             self._festival_preview_active = False
+            self._host_party_scale = 1.0
             self._refresh_visual_appearance()
-            if on_ready is not None:
-                on_ready()
+            if on_abort is not None:
+                on_abort("failed")
+            elif is_preview:
+                self._toast_party_load_failed()
             return
         self.frame_idx = 0
         party = self.group_celebration
-        if party is not None and isinstance(getattr(party, "guest_scale", 1.0), float) and party.guest_scale < 1.0:
+        if (prepared is None and party is not None and isinstance(getattr(party, "guest_scale", 1.0), float)
+                and party.guest_scale < 1.0):
             self._set_host_party_scale(party.guest_scale)   # refreshes the host box itself
         else:
             self._refresh_visual_appearance()
@@ -3518,6 +4160,7 @@ class PandaPet:
         self._schedule_festival_welcome()
 
     def _close_group_celebration(self, *, restore_pet: bool = True) -> None:
+        self._cancel_pending_party()
         was_preview = getattr(self, "_festival_preview_active", False)
         self._festival_preview_active = False
         dome_prev, self.dome_preview = getattr(self, "dome_preview", None), None
@@ -3638,11 +4281,9 @@ class PandaPet:
 
     def preview_user_birthday_event(self) -> None:
         self.record_activity()
-        nick = (
-            self.settings.get("user_nickname")
-            or getattr(self.calendar, "user_nickname", None)
-            or DEFAULT_NICKNAME
-        )
+        nick = self.settings.get("user_nickname") or getattr(self.calendar, "user_nickname", None)
+        if is_default_nickname(nick):
+            nick = get_default_nickname(self.lang)
         user_bday_speeches = {
             "chorong": {
                 "zh_TW": f"親愛的朋友 {nick}，生日快樂！🎂 感謝你來到這個世界上，也感謝你的青春裡有 Apink 的旋律。隊長初瓏願你的新一歲每天都被溫柔與平安擁抱～謝謝你一直默默守護我們！🌸💖",
@@ -3721,6 +4362,7 @@ class PandaPet:
         self.menu.add_separator()
 
         self.menu.add_command(label=t("food_cafe", self.lang), command=self.open_food_panel)
+        self.menu.add_command(label=t("collection", self.lang), command=self.open_collection_panel)
         # Bubble theme, pet / text size, hourly chime and sedentary reminder live in the panel.
         self.menu.add_command(label=t("settings_panel", self.lang), command=self.open_settings_panel)
 
@@ -3843,7 +4485,19 @@ class PandaPet:
 
     def record_activity(self) -> None:
         self.last_user_activity = time.time()
+        self._trim_stage = 0
         self.target_roam_x = None
+
+    def _next_quote(self, choose):
+        """Pick a line for the current member, avoiding the last few she said."""
+        recent = getattr(self, "_recent_quotes", None)
+        if recent is None:
+            recent = self._recent_quotes = deque(maxlen=RECENT_QUOTES)
+        seen = PandaPet._member_progress(self).get("quotes", ())
+        picked = choose(self.char_key, self.lang, seen=seen, recent=recent)
+        if picked[-1]:
+            recent.append(picked[-1])
+        return picked
 
     def chat_with_pet(self) -> None:
         self.record_activity()
@@ -3858,15 +4512,15 @@ class PandaPet:
             }.get(self.lang, "🥺 肚子咕嚕嚕～討食中")
             self._toast(quote, sub_badge=hunger_badge, duration_ms=4800, kind="hunger")
             return
-        badge, quote = get_random_chat_quote(self.char_key, self.lang)
-        self._toast(quote, sub_badge=badge, duration_ms=4800)
+        badge, quote, quote_id = PandaPet._next_quote(self, choose_chat_quote)
+        self._toast(quote, sub_badge=badge, duration_ms=4800, quote_id=quote_id)
 
     def on_double_click(self) -> None:
         self.record_activity()
         self.ensure_topmost()
         self.trigger_cheer(cycles=2)
 
-        # 點擊計數：第 1 次為招牌金句，第 2 次及之後為隨機 50 句心靈雞湯暖心語錄
+        quote_id = ""
         count = self.member_double_clicks.get(self.char_key, 0)
         self.member_double_clicks[self.char_key] = count + 1
 
@@ -3890,15 +4544,15 @@ class PandaPet:
                 "en": "Signature Cheer 💖",
             }.get(self.lang, "招牌元氣應援 💖")
         else:
-            # 第二次及後續點擊：隨機 50 句專屬心靈雞湯語錄！
-            msg = get_random_warm_quote(self.char_key, self.lang)
+            msg, quote_id = PandaPet._next_quote(self, choose_warm_quote)
             sub_tag = {
                 "zh_TW": "Apink 暖心語錄 💌",
                 "ko": "에이핑크 힐링 어록 💌",
                 "en": "Apink Warm Quote 💌",
             }.get(self.lang, "Apink 暖心語錄 💌")
+            sub_tag = quote_badge(quote_id, sub_tag, self.lang)
 
-        self._toast(msg, sub_badge=sub_tag, duration_ms=5000)
+        self._toast(msg, sub_badge=sub_tag, duration_ms=5000, quote_id=quote_id)
 
     def set_state(self, state: str, manual: bool = False) -> None:
         """Explicit state choice (context menu / tests); "cheer" becomes a USER event.
@@ -3908,6 +4562,8 @@ class PandaPet:
         detection) uses ``_set_ambient`` and never cancels events.
         """
         self.record_activity()
+        if getattr(self, "_pending_party", None) is not None:
+            self._cancel_pending_party()
         if getattr(self, "_festival_preview_active", False) and hasattr(self, "cancel_festival_preview"):
             self.cancel_festival_preview()
         elif (
@@ -4132,6 +4788,8 @@ class PandaPet:
             return None
         frame = self.current_frame()
         self.canvas.itemconfigure(self.image, image=frame, **options)
+        if hasattr(self, "_last_discovery_frame"):
+            self._collect_visible_frame()
         return frame
 
     def _sync_frame_box(self, action: str | None, facing: int | None = None, *, force: bool = False) -> None:
@@ -4200,6 +4858,10 @@ class PandaPet:
             return 1
         active_action = self.coord.action
         if active_action == action and self.coord.actor_state in (ActorState.SPECIAL, ActorState.CHEER):
+            if self.face_override == -1:
+                active = self.coord.snapshot().active
+                if active and active.request.kind == "celebrate.together":
+                    return 1
             return -1 if self.face_override == -1 else 1
         if self.state == "walk":
             return -1 if self.direction == -1 else 1
@@ -4302,6 +4964,8 @@ class PandaPet:
         Another member is switched to first (the user picked that member's trick).
         ``hold_s`` keeps it on at least that long (whole passes), e.g. as long as a party lasts.
         """
+        if getattr(self, "_pending_party", None) is not None:
+            self._cancel_pending_party()
         member = member or self.char_key
         if member not in MEMBER_KEYS or action_key in STATES:
             return False
@@ -4313,7 +4977,7 @@ class PandaPet:
                 return False
             self.record_activity()
             if member != self.char_key:
-                self.switch_character(member, mode=self.mode)
+                return self._with_member(member, lambda: self.trigger_special_action(action_key, member, kind, hold_s))
             playable = tuple(o for o in outfits if self._action_frames("eunji", o) is not None)
             if getattr(self, "_sprite_worker", None) is not None and any(
                     self._defer_action(member, outfit, lambda: self.trigger_special_action(
@@ -4343,7 +5007,7 @@ class PandaPet:
             return False
         self.record_activity()
         if member != self.char_key:
-            self.switch_character(member, mode=self.mode)
+            return self._with_member(member, lambda: self.trigger_special_action(action_key, member, kind, hold_s))
         loaded = self._action_frames(member, action_key)
         if loaded is None:
             if getattr(self, "_sprite_worker", None) is None:
@@ -4357,10 +5021,15 @@ class PandaPet:
             duration = hold_s if len(frames) == 1 else math.ceil(hold_s / one_pass_s) * one_pass_s
         req = EventRequest(kind=kind or f"special.{action_key}", priority=Priority.USER,
                            state=ActorState.SPECIAL, action=action_key, duration_s=duration)
-        accepted = self.coord.submit(req).accepted
-        if accepted and getattr(self, "_sprite_worker", None) is not None and hasattr(self, "_refresh_visual_appearance"):
+        result = self.coord.submit(req)
+        if action_key in COLLECTION_ACTIONS and result.status is SubmitStatus.STARTED:
+            # An idle timer can still have nearly a second left. Start with one
+            # draw of frame zero, then let animate own the only pending timer.
+            self.frame_idx = 0
+            self._schedule_animate(0)
+        elif result.accepted and getattr(self, "_sprite_worker", None) is not None and hasattr(self, "_refresh_visual_appearance"):
             self._refresh_visual_appearance()
-        return accepted
+        return result.accepted
 
     def _cancel_drag_cursor_after(self) -> None:
         after_id = getattr(self, "_drag_cursor_after", None)
@@ -4435,6 +5104,7 @@ class PandaPet:
                 return  # still a click, not a drag
             # Real drag starts: L4 preempts everything, bubble would be left behind.
             self.dragging = True
+            self._cancel_pending_party()
             self._dismiss_toast()
             self._close_bubble_window()
             if self.coord.snapshot().ambient_state is ActorState.SLEEP:
@@ -4520,6 +5190,7 @@ class PandaPet:
             )
             if loaded is not None and loaded[0]:
                 frames = loaded[0]
+                self._resolved_action = outfit
                 return frames[local_idx % len(frames)]
 
         action = self._visual_action()
@@ -4532,8 +5203,10 @@ class PandaPet:
             )
             if loaded is not None and loaded[0]:
                 frames = loaded[0]
+                self._resolved_action = action
                 return frames[self.frame_idx % len(frames)]
 
+        self._resolved_action = self.state
         if self.state == "walk":
             if as_pil:
                 member_sprites = self._render_member()
@@ -4604,6 +5277,8 @@ class PandaPet:
         return max(1, len(self.frames.get(self.state, ())))
 
     def step_walk(self) -> None:
+        if getattr(self, "_pending_party", None) is not None:
+            return  # roster layout uses the host position captured at submission
         self.x = int(self.x)
         # Pause walking immediately if speaking so the pet doesn't abandon its speech bubble
         if self.active_bubble is not None:
@@ -4691,8 +5366,9 @@ class PandaPet:
                 if self.settings.get("stay_in_place", False):
                     if random.random() < 0.40:
                         if self.trigger_cheer(cycles=2, priority=Priority.SPONTANEOUS, kind="roam.chat", wakes_sleep=False):
-                            badge, quote = get_random_chat_quote(self.char_key, self.lang)
-                            self._toast(quote, sub_badge=badge, duration_ms=3800, priority=Priority.SPONTANEOUS, kind="roam.chat")
+                            badge, quote, quote_id = PandaPet._next_quote(self, choose_chat_quote)
+                            self._toast(quote, sub_badge=badge, quote_id=quote_id, duration_ms=3800,
+                                        priority=Priority.SPONTANEOUS, kind="roam.chat")
                     return
                 roll = random.random()
                 area = self.desktop.work_area_for_point(self.x+self.width//2,self.y+self.height//2)
@@ -4716,10 +5392,11 @@ class PandaPet:
                         kind="roam.chat",
                         wakes_sleep=False,
                     ):
-                        badge, quote = get_random_chat_quote(self.char_key, self.lang)
+                        badge, quote, quote_id = PandaPet._next_quote(self, choose_chat_quote)
                         self._toast(
                             quote,
                             sub_badge=badge,
+                            quote_id=quote_id,
                             duration_ms=3800,
                             priority=Priority.SPONTANEOUS,
                             kind="roam.chat",
@@ -4729,6 +5406,7 @@ class PandaPet:
         """1-second periodic tick for OS idle detection and sedentary reminder."""
         try:
             self._tick_1s_body()
+            self._idle_trim()
         except Exception:
             log.exception("tick_1s failed")
         self._loop_after["tick_1s"] = self.window.after(1000, self.tick_1s)
@@ -4783,6 +5461,7 @@ class PandaPet:
                             duration_ms=3000,
                             priority=Priority.SYSTEM,
                             kind="wake",
+                            speaker=self.char_key,
                         )
 
         # Sedentary reminder accounting
@@ -5180,11 +5859,36 @@ class PandaPet:
         else:
             self._toast(t("birthday_cleared", self.lang), duration_ms=2500)
 
+    def _show_collection_tip(self, *, retry: bool = True) -> None:
+        # SYSTEM requests can be queued even when _toast returns False. Wait for a
+        # free stage so a delayed tip cannot show without recording it as seen.
+        if (COLLECTION_TIP in self.runtime["feature_tips_seen"]
+                or not self._persist_ok or getattr(self, "_closing", False) or self.standby_overlay is not None
+                or self.birthday_dialog is not None or self.collection_panel is not None
+                or getattr(self, "_batch_depth", 0) or not self._pet_is_visible()
+                or not (self.settings.get("user_birthday") or self.settings.get("onboarding_prompted"))):
+            return
+        if self._auto_show_busy() or self.speech.held or self.speech.current or self.speech.pending():
+            if retry:
+                self._schedule_once_after("collection_tip", self.window, 5000,
+                                          lambda: self._show_collection_tip(retry=False))
+            return
+        if self._toast(t("tip_new_collection", self.lang), priority=Priority.SYSTEM,
+                       kind="collection.tip", duration_ms=9000, on_click=self.open_collection_panel):
+            self._mark_collection_tip_seen()
+            self.save_settings()
+
+    def _mark_collection_tip_seen(self) -> None:
+        seen = self.runtime["feature_tips_seen"]
+        if COLLECTION_TIP not in seen:
+            self.runtime["feature_tips_seen"] = [*seen, COLLECTION_TIP]
+
     def _check_first_run_onboarding(self) -> None:
         """First-run onboarding popup to introduce pandas and invite user to enter nickname and birthday."""
         if self.settings.get("user_birthday"):
             return
         self.settings["onboarding_prompted"] = True
+        self._mark_collection_tip_seen()
         self.save_settings()
         self.open_birthday_dialog()
         if self.birthday_dialog:
@@ -5216,6 +5920,8 @@ class PandaPet:
                 req = dataclasses.replace(req, queue_ttl_s=SPECIAL_DATE_QUEUE_TTL_S)
             if req.kind == ANNIVERSARY_419_KIND and self.settings.get("festival_auto_enabled", True):
                 req = dataclasses.replace(req, duration_s=ANNIVERSARY_SCENE_S)   # as long as the photo
+            # The words are written in this member's voice; she stays the speaker if it waits.
+            req = dataclasses.replace(req, payload={**req.payload, "speaker": self.char_key})
             result = self.coord.submit(req)
             log.info("calendar %s -> %s %s", req.kind, result.status.value,
                      result.reason.value if result.reason else "")
@@ -5225,13 +5931,14 @@ class PandaPet:
         text = req.payload.get("text")
         if not text:
             return
+        speaker = req.payload.get("speaker") or self.char_key
         title = req.payload.get("title")
         if title:
             header = title if is_emoji(title[0]) else f"🎉 {title}"
         else:
-            header = f"🐼 {self.get_active_name()}"
+            header = f"🐼 {get_member_display_name(speaker, self.lang)}"
         self._toast(text, header=header, duration_ms=int(max(req.duration_s or 4, 4) * 1000) + 2000,
-                    priority=Priority.SYSTEM, kind=req.kind)
+                    priority=Priority.SYSTEM, kind=req.kind, speaker=speaker)
 
     def tick_3s(self) -> None:
         """Poll every three seconds and check for a pending worker result sooner."""
@@ -5252,6 +5959,23 @@ class PandaPet:
             except Exception:
                 pass
         self._loop_after["animate"] = self.window.after(delay_ms, self.animate)
+
+    def _collection_delay_ms(self, active, frame_ms: float) -> int:
+        """Absorb small drawing delays without speeding up after a missed frame."""
+        now = self.clock.monotonic()
+        event_id, due = getattr(self, "_collection_frame_due", (None, None))
+        if event_id != active.event_id:
+            due = active.started_at
+        elif self.frame_idx == 1:
+            # Resizing restarted the frame sequence within the same timed event.
+            due = now
+        period = frame_ms / 1000
+        if now - due >= period / 2:
+            # Drop accumulated lateness, keeping the coordinator's end time intact.
+            due = now
+        next_due = due + period
+        self._collection_frame_due = (active.event_id, next_due)
+        return max(16, min(round(frame_ms), math.ceil((next_due - now) * 1000)))
 
     def animate(self) -> None:
         if getattr(self, "_closing", False):
@@ -5321,6 +6045,10 @@ class PandaPet:
             loaded = self._action_frames(self.char_key, self._shown_action)
             if loaded is not None:
                 delay = max(16, round(loaded[1]))
+                if self._shown_action in COLLECTION_ACTIONS:
+                    active = self.coord.snapshot().active
+                    if active and active.request.action == self._shown_action:
+                        delay = self._collection_delay_ms(active, loaded[1])
         if (
             self.coord.action == EUNJI_DOME_PERSONAL_ACTION
             and getattr(self, "_eunji_dome_effect_state", None) is not None
@@ -5342,6 +6070,8 @@ class PandaPet:
             notif_monitor.request_stop()
         self._reset_restore_counters()
         self._standby_resume_pending = False
+        if getattr(self, "_pending_progress", None):
+            self._flush_collection()
         self._save_on_close()
         if self.debug_panel is not None:
             self.debug_panel.close()
@@ -5369,6 +6099,8 @@ class PandaPet:
             except Exception:
                 pass
         self._close_food_panel()
+        if getattr(self, "collection_panel", None):
+            self.collection_panel.close()
         self._close_settings_panel()
         self._close_group_celebration()
         self._close_new_year_clock()
@@ -5403,7 +6135,7 @@ class PandaPet:
         widgets.clear()
         if notif_monitor is not None:
             notif_monitor.close()
-        self._shutdown_warmup_workers()
+        workers_gone = self._shutdown_warmup_workers()
         surf = getattr(self, "layered_surface", None)
         if surf is not None:
             try:
@@ -5415,6 +6147,13 @@ class PandaPet:
             restore_system_cursor_global()
         except Exception:
             pass
+        if not workers_gone:
+            # Destroying Tk under a live worker can abort the process (Tcl_AsyncDelete).
+            # Leave the event loop instead; the daemon thread ends with the process.
+            log.error("a worker is still running; leaving without destroying Tk")
+            self.window.withdraw()
+            self.root.quit()
+            return
         self.root.destroy()
         # Reclaim this lifetime's Tk garbage here, on the Tk thread, so no later
         # background thread's GC pass finalizes it (Tcl_AsyncDelete, 0x80000003).
@@ -5425,8 +6164,8 @@ class PandaPet:
         except OSError:
             log.warning("Could not clean up temporary cursor files", exc_info=True)
 
-    def _shutdown_warmup_workers(self) -> None:
-        """Stop both warm-up workers and wait until their threads are gone (before root.destroy)."""
+    def _shutdown_warmup_workers(self) -> bool:
+        """Stop the workers; True once every thread is confirmed gone (before root.destroy)."""
         managers = [m for m in (getattr(self, "_sprite_worker", None), getattr(self, "_standby_warmup", None),
                                 getattr(self, "_desktop_warmup", None))
                     if m is not None]
@@ -5442,11 +6181,16 @@ class PandaPet:
         # Collect pending Tk garbage on this thread first: a worker that ran GC on it
         # would block marshalling Tcl calls to us while we sit in join().
         gc.collect()
+        gone = True
         for manager in managers:
             try:
-                manager.join()
+                # join() is bounded and answers False while the thread still lives.
+                if not any(manager.join() is not False for _ in range(WORKER_JOIN_ATTEMPTS)):
+                    gone = False
             except Exception:
                 log.exception("warmup join failed")
+                gone = False
+        return gone
 
     def _save_on_close(self) -> None:
         """Keep satiety (with the decay since the last 60 s tick) and companion time."""

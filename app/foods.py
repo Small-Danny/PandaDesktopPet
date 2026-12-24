@@ -603,6 +603,87 @@ FOOD_ITEMS = [
         "universal": False,
         "favorites": [],
     },
+    # Foods the members said they like (2026-12-23; evidence in work/evidence/foods_20261223)
+    {
+        "id": "cn_yangzhi_ganlu",
+        "name": "楊枝甘露",
+        "emoji": "🥭",
+        "desc": "芒果西米配粉紅葡萄柚",
+        "name_i18n": {"zh_TW": "楊枝甘露", "ko": "양즈깐루", "en": "Mango Pomelo Sago"},
+        "desc_i18n": {"zh_TW": "芒果西米配粉紅葡萄柚", "ko": "망고와 자몽, 사고 펄의 만남", "en": "Mango, Pink Grapefruit & Sago Pearls"},
+        "universal": False,
+        "favorites": ["chorong"],
+    },
+    {
+        "id": "kr_burdock_tea",
+        "name": "牛蒡茶",
+        "emoji": "🍵",
+        "desc": "淡淡焦香，冷熱都好喝",
+        "name_i18n": {"zh_TW": "牛蒡茶", "ko": "우엉차", "en": "Burdock Root Tea"},
+        "desc_i18n": {"zh_TW": "淡淡焦香，冷熱都好喝", "ko": "은은하게 구수한 차 한 잔", "en": "Mellow & Toasty, Hot or Iced"},
+        "universal": False,
+        "favorites": ["chorong"],
+    },
+    {
+        "id": "kr_persimmon_mochi",
+        "name": "軟柿麻糬",
+        "emoji": "🍡",
+        "desc": "Q彈麻糬包軟柿流心",
+        "name_i18n": {"zh_TW": "軟柿麻糬", "ko": "홍시 찹쌀떡", "en": "Persimmon Mochi"},
+        "desc_i18n": {"zh_TW": "Q彈麻糬包軟柿流心", "ko": "쫀득한 떡 속에 달콤한 홍시", "en": "Chewy Mochi with Ripe Persimmon"},
+        "universal": False,
+        "favorites": ["hayoung"],
+    },
+    {
+        "id": "pea_snack",
+        "name": "豌豆餅乾",
+        "emoji": "🫛",
+        "desc": "香香脆脆，一口接一口",
+        "name_i18n": {"zh_TW": "豌豆餅乾", "ko": "완두콩 과자", "en": "Green Pea Crisps"},
+        "desc_i18n": {"zh_TW": "香香脆脆，一口接一口", "ko": "고소하고 바삭, 멈출 수 없는 맛", "en": "Light, Crunchy & Hard to Put Down"},
+        "universal": False,
+        "favorites": ["hayoung"],
+    },
+    {
+        "id": "kr_yakgwa",
+        "name": "藥菓",
+        "emoji": "🍪",
+        "desc": "蜂蜜香的韓式傳統點心",
+        "name_i18n": {"zh_TW": "藥菓", "ko": "약과", "en": "Yakgwa Cookies"},
+        "desc_i18n": {"zh_TW": "蜂蜜香的韓式傳統點心", "ko": "꿀 향 가득한 전통 간식", "en": "Traditional Korean Honey Cookies"},
+        "universal": False,
+        "favorites": ["eunji"],
+    },
+    {
+        "id": "kr_miyeokguk",
+        "name": "牛肉海帶湯",
+        "emoji": "🍲",
+        "desc": "生日一定要喝的暖湯",
+        "name_i18n": {"zh_TW": "牛肉海帶湯", "ko": "소고기 미역국", "en": "Beef Seaweed Soup"},
+        "desc_i18n": {"zh_TW": "生日一定要喝的暖湯", "ko": "생일엔 역시 따끈한 미역국", "en": "A Warm Bowl for Birthdays"},
+        "universal": False,
+        "favorites": ["eunji"],
+    },
+    {
+        "id": "kr_spam_rice",
+        "name": "午餐肉飯",
+        "emoji": "🍚",
+        "desc": "煎得焦香配太陽蛋",
+        "name_i18n": {"zh_TW": "午餐肉飯", "ko": "스팸 덮밥", "en": "Spam Rice Bowl"},
+        "desc_i18n": {"zh_TW": "煎得焦香配太陽蛋", "ko": "노릇한 스팸에 계란프라이", "en": "Pan-Fried Slices & a Sunny Egg"},
+        "universal": False,
+        "favorites": ["bomi"],
+    },
+    {
+        "id": "my_nasi_lemak",
+        "name": "椰漿飯",
+        "emoji": "🍛",
+        "desc": "椰香米飯配炸雞參巴醬",
+        "name_i18n": {"zh_TW": "椰漿飯", "ko": "나시르막", "en": "Nasi Lemak"},
+        "desc_i18n": {"zh_TW": "椰香米飯配炸雞參巴醬", "ko": "코코넛 밥에 치킨과 삼발 소스", "en": "Coconut Rice, Chicken & Sambal"},
+        "universal": False,
+        "favorites": [],
+    },
 ]
 
 # Where each new favorite comes from (美食小食堂擴充 V1.0 research, sources S0x in that document).
@@ -613,6 +694,13 @@ FOOD_PREFERENCE_SOURCES: dict[tuple[str, str], str] = {
     ("tw_white_soymilk", "namjoo"): "S08 民視 2024-06-16",
     ("tw_black_soymilk", "namjoo"): "S08 民視 2024-06-16",
     ("kr_kotdoritang", "hayoung"): "S02 OSEN 2019",
+    ("cn_yangzhi_ganlu", "chorong"): "官方影片 2026 上海 11:42",
+    ("kr_burdock_tea", "chorong"): "modelpress 2015",
+    ("kr_persimmon_mochi", "hayoung"): "FAM타임스 2026",
+    ("pea_snack", "hayoung"): "官方影片 2026 EP.29 01:06",
+    ("kr_yakgwa", "eunji"): "Weverse 0-123893203",
+    ("kr_miyeokguk", "eunji"): "텐아시아 2020-01-23",
+    ("kr_spam_rice", "bomi"): "W Korea 2018-03-31",
 }
 
 
@@ -895,6 +983,41 @@ MEMBER_FAVORITE_REACTIONS_I18N: dict[tuple[str, str], dict[str, str]] = {
         "ko": "대박! 빨간 불닭볶음면! 땀이 송골송골 나지만 중독성 최고야～🔥😋",
         "en": "Daebak! Fiery red buldak noodles! Sweating from the heat but I can't stop eating~ 🔥😋",
     },
+    ("cn_yangzhi_ganlu", "chorong"): {
+        "zh_TW": "芒果跟葡萄柚都在同一碗裡！隊長今天可以多吃兩口嗎？就兩口～🥭💕",
+        "ko": "망고랑 자몽이 한 그릇에 다 있네요! 리더니까 두 입만 더 먹어도 되죠? 딱 두 입～🥭💕",
+        "en": "Mango and grapefruit in one bowl! Can the leader have two extra bites? Just two~ 🥭💕",
+    },
+    ("kr_burdock_tea", "chorong"): {
+        "zh_TW": "是牛蒡茶！香香的好安心……裝進保溫瓶，今天就慢慢喝吧～🍵✨",
+        "ko": "우엉차다! 구수해서 마음이 편해져요… 보온병에 담아서 오늘은 천천히 마실래요～🍵✨",
+        "en": "Burdock tea! So toasty and calming… I'll fill my flask and take it slow today~ 🍵✨",
+    },
+    ("kr_persimmon_mochi", "hayoung"): {
+        "zh_TW": "軟柿流出來了！這個隱藏關卡太好吃，忙內要再挑戰一顆～🍡🎮",
+        "ko": "홍시가 주르륵 나왔어요! 이 히든 스테이지 너무 맛있다, 막내 한 개 더 도전할게요～🍡🎮",
+        "en": "The persimmon's oozing out! This hidden stage is delicious. Maknae's going for another round~ 🍡🎮",
+    },
+    ("pea_snack", "hayoung"): {
+        "zh_TW": "喀滋喀滋～這個一打開就停不下來！分你一片，剩下的歸我喔～🫛😋",
+        "ko": "바삭바삭～ 이건 뜯으면 못 멈춰요! 하나 나눠줄게요, 나머지는 제 거예요～🫛😋",
+        "en": "Crunch crunch~ Once it's open, I can't stop! You get one, the rest is mine~ 🫛😋",
+    },
+    ("kr_yakgwa", "eunji"): {
+        "zh_TW": "藥菓耶！蜂蜜甜甜的，喉嚨都開心起來了。再一塊就去練唱……真的只再一塊！🍪🎤",
+        "ko": "약과다! 꿀 향이 달달해서 목도 신났어요. 하나만 더 먹고 연습하러 갈게요… 진짜 하나만! 🍪🎤",
+        "en": "Yakgwa! All that honey makes even my voice happy. One more, then vocal practice… Really, just one! 🍪🎤",
+    },
+    ("kr_miyeokguk", "eunji"): {
+        "zh_TW": "牛肉海帶湯！熱熱的一碗下去，感覺今天就像我生日一樣～🍲🎂",
+        "ko": "소고기 미역국이다! 따끈하게 한 그릇 먹으니까 오늘이 꼭 제 생일 같아요～🍲🎂",
+        "en": "Beef seaweed soup! One warm bowl and today feels just like my birthday~ 🍲🎂",
+    },
+    ("kr_spam_rice", "bomi"): {
+        "zh_TW": "哇！煎得焦香的午餐肉配白飯，這碗普美可以吃一輩子！再來一碗～🍚🔥",
+        "ko": "우와! 노릇노릇한 스팸에 흰쌀밥, 이건 뽀미가 평생 먹을 수 있어요! 한 그릇 더～🍚🔥",
+        "en": "Whoa! Crispy luncheon meat on white rice. Bomi could eat this forever! One more bowl~ 🍚🔥",
+    },
 }
 
 # Legacy zh_TW alias for backwards compatibility
@@ -1067,6 +1190,10 @@ FOOD_KIND: dict[str, str] = {
     "tw_mango_smoothie": "drink",
     "tw_wintermelon_tea": "drink",
     "tw_lemon_aiyu": "drink",
+    "cn_yangzhi_ganlu": "dessert",
+    "kr_burdock_tea": "drink",
+    "kr_persimmon_mochi": "dessert",
+    "kr_yakgwa": "dessert",
 }
 DRINK_KINDS = frozenset({"drink", "coffee", "alcohol"})
 

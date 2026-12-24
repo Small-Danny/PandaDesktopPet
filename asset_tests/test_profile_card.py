@@ -78,6 +78,36 @@ class TestMemberProfileCard(unittest.TestCase):
         finally:
             card.close()
 
+    def test_redraws_do_not_accumulate_tcl_commands(self):
+        card = MemberProfileCard(self.root, initial_member="chorong", lang="en")
+        try:
+            for _ in range(5):
+                card.next_member()
+            before = len(self.root.tk.splitlist(self.root.tk.call("info", "commands")))
+            for _ in range(50):
+                card.next_member()
+            after = len(self.root.tk.splitlist(self.root.tk.call("info", "commands")))
+            self.assertLessEqual(after, before + 2)
+            for tag in ("btn_close", "btn_greet", "btn_prev", "btn_next", *(f"dot_{i}" for i in range(5))):
+                self.assertTrue(card.canvas.find_withtag(tag), tag)
+                self.assertTrue(card.canvas.tag_bind(tag, "<Button-1>"), tag)
+        finally:
+            card.close()
+
+    def test_titles_follow_the_language(self):
+        for profile in MEMBER_PROFILES.values():
+            self.assertTrue(profile["full_title"]["en"].isascii(), profile["full_title"]["en"])
+        card = MemberProfileCard(self.root, lang="en")
+        try:
+            titles = {card.win.title()}
+            for lang in ("ko", "zh_TW"):
+                card.lang = lang
+                card.render_current()
+                titles.add(card.win.title())
+            self.assertEqual(len(titles), 3)
+        finally:
+            card.close()
+
     def test_greeting_callback_invoked(self):
         """Verify clicking greeting triggers on_greeting callback with member key and line."""
         received: list[tuple[str, str]] = []

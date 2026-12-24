@@ -176,6 +176,7 @@ class ActionFrameCache:
     def stats(self) -> dict:
         return {
             "entries": len(self._items),
+            "bytes": self.nbytes(),
             "mb": round(self.nbytes() / MB, 1),
             "budget_mb": round(self.budget_bytes / MB, 1),
             "tk_photos": self.photo_count(),

@@ -53,6 +53,19 @@ class BubbleLayoutTests(unittest.TestCase):
         self.assertEqual(layout_lines("AV♥️AV", 23, measure, 5),
                          (("A", "V", "♥️", "A", "V"),))
 
+    def test_chinese_wraps_between_characters_but_keeps_words_and_punctuation(self):
+        measure = lambda run: sum(2 if ord(c) > 0x2E80 else 1 for c in run)
+
+        def wrap(text, width):
+            return ["".join(line) for line in layout_lines(text, width, measure, 2)]
+
+        # A space around a Latin word no longer pushes the whole Chinese run down.
+        self.assertEqual(wrap("都是跟 PANDA 一起度過的", 18), ["都是跟 PANDA 一起", "度過的"])
+        self.assertEqual(wrap("我們的PANDA", 9), ["我們的", "PANDA"])
+        self.assertEqual(wrap("慢慢來，好嗎", 6), ["慢慢", "來，好", "嗎"])   # no comma at a line start
+        self.assertEqual(wrap("我說「好」", 6), ["我說", "「好」"])           # no bracket at a line end
+        self.assertEqual(wrap("오늘도 고마워요", 12), ["오늘도 ", "고마워요"])   # Hangul keeps whole words
+
     def test_oversized_nonemoji_is_an_explicit_single_cluster(self):
         self.assertEqual(layout_lines("初a", 5, lambda s: len(s) * 9, 3),
                          (("初",), ("a",)))

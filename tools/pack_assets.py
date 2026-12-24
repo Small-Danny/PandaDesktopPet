@@ -39,6 +39,9 @@ def pack_assets(root: Path, output_path: Path, rel_paths: tuple[str, ...] | list
     keys = list(rel_paths) if rel_paths is not None else runtime_files(base)
 
     entries: dict[str, dict] = {}
+    # Keep every logical path. Identical payloads can share a slice in APPPAK01.
+    offsets: dict[tuple[str, str, int], int] = {}
+    shared_bytes = 0
     total_raw = 0
     total_stored = 0
     tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
@@ -59,8 +62,14 @@ def pack_assets(root: Path, output_path: Path, rel_paths: tuple[str, ...] | list
                     stored = compressed
                     codec = CODEC_ZLIB
 
-            offset = fh.tell()
-            fh.write(stored)
+            identity = (digest, codec, len(stored))
+            offset = offsets.get(identity)
+            if offset is None:
+                offset = offsets[identity] = fh.tell()
+                fh.write(stored)
+                total_stored += len(stored)
+            else:
+                shared_bytes += len(stored)
             entries[rel_key] = {
                 "offset": offset,
                 "size": len(stored),
@@ -69,7 +78,6 @@ def pack_assets(root: Path, output_path: Path, rel_paths: tuple[str, ...] | list
                 "sha256": digest,
             }
             total_raw += len(payload)
-            total_stored += len(stored)
 
         toc_offset = fh.tell()
         toc_bytes = json.dumps({"format": 1, "entries": entries}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -91,6 +99,8 @@ def pack_assets(root: Path, output_path: Path, rel_paths: tuple[str, ...] | list
         "entry_count": len(entries),
         "raw_bytes": total_raw,
         "stored_bytes": total_stored,
+        "shared_bytes": shared_bytes,
+        "payload_count": len(offsets),
         "toc_bytes": len(toc_bytes),
         "pak_bytes": dest.stat().st_size,
     }
