@@ -106,7 +106,7 @@
     {
       "path": "app/collection_panel.py",
       "source_path": "app/collection_panel.py",
-      "sha256": "a7add655de39c93fbd262609e30d05d294d6dbfa57e209aa412d06e9c41ca838"
+      "sha256": "f02f11812c6269447bcf84dd954273e215c3ab6b99a41edb55b448ac8a8349d8"
     },
     {
       "path": "app/cursor_manager.py",
@@ -221,7 +221,7 @@
     {
       "path": "app/i18n.py",
       "source_path": "app/i18n.py",
-      "sha256": "08808a7239e4f0b111c329de7cf72e10c596aa3da53ef1527fcd0f6a6d57821f"
+      "sha256": "0eb23fae55e760014c43e9a1f39374017f1d89fa81ad615b1b16cdd055ed567e"
     },
     {
       "path": "app/main.py",
@@ -541,7 +541,7 @@
     {
       "path": "asset_tests/test_collection_panel.py",
       "source_path": "tests/test_collection_panel.py",
-      "sha256": "766b97304fa3508fd66d68152cb5a5f52203fe995426ae1569284ce5d7ec880e"
+      "sha256": "6f2007ad3f03f0f7bae994544a00d45ab63fcefbe6c772e3c2b6eca60b5be265"
     },
     {
       "path": "tests/test_coordinator.py",

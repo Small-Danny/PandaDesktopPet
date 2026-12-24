@@ -429,7 +429,7 @@ class CollectionPanel:
         line = int(self.body.index(f"@{event.x},{event.y}").split(".")[0])
         if line in self._track_lines:
             self._mark_track(line)
-            self.status.pack_forget()
+            self._copy_song()
         return "break"
 
     def _mark_track(self, line):
