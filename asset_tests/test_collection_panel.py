@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 
 from app.collection_panel import CollectionPanel, action_label
 from app.engine.progression import VERSION
-from app.i18n import t
+from app.i18n import get_action_label, t
+from app.status_card import MEMBER_THEMES
 from app.platform.win32 import WorkArea
 
 
@@ -153,7 +154,9 @@ class MemberMoveMenuTest(unittest.TestCase):
             present = rows()
             for member, actions in moves.items():
                 for action in actions:
-                    label = action_label(action, member, pet.lang)
+                    label = get_action_label(action, pet.lang, member)
+                    # Same words in both; the list only drops the member prefix.
+                    self.assertTrue(label.endswith(action_label(action, member, pet.lang)))
                     self.assertNotIn(label, absent)
                     matches = [row for row in present if row.label == label]
                     self.assertEqual(len(matches), 1)
@@ -179,6 +182,7 @@ class MemberMoveMenuTest(unittest.TestCase):
         panel.body.yview.return_value = (0, 1)
         panel._scan_id = None
         panel._cancel_scan = Mock()
+        panel._apply_theme, panel._tab_bg = Mock(), ("", "")
         panel.actions = []
         panel.buttons = {"quotes": Mock(), "actions": Mock(), "songs": Mock()}
 
@@ -334,8 +338,8 @@ class CollectionPanelTest(unittest.TestCase):
             panel = pet.collection_panel
             self.addCleanup(panel.close)
             self.assertEqual(panel.tab, "songs")
-            self.assertEqual(panel.clear_songs["activebackground"], "#ffcfe1")
-            self.assertEqual(panel.buttons["quotes"]["activebackground"], "#ffcfe1")
+            self.assertEqual(panel.clear_songs["activebackground"], MEMBER_THEMES["eunji"]["border"])
+            self.assertEqual(panel.buttons["quotes"]["activebackground"], MEMBER_THEMES["eunji"]["border"])
             self.assertNotEqual(panel.play["activebackground"], panel.play["bg"])
             body = panel.body
             self.wait_for(lambda: body.winfo_viewable() and body.winfo_height() > 1)
@@ -382,7 +386,7 @@ class CollectionPanelTest(unittest.TestCase):
                     panel.close()
 
     def test_song_stories_wrap_and_follow_language_without_unlocks(self):
-        from app.song_timeline import ITEMS, SONGS, credit_labels, track_title
+        from app.song_timeline import DATES, ITEMS, SONGS, credit_labels, track_title
         pet = self.pet
         panel = pet.collection_panel = CollectionPanel(pet)
         self.addCleanup(panel.close)
@@ -395,7 +399,8 @@ class CollectionPanelTest(unittest.TestCase):
                 pet.lang = lang
                 panel.refresh()
                 self.assertEqual(panel.song_index, index)
-                self.assertIn(title, panel.body.get("1.0", "1.end"))
+                row = next(n for n, i in panel._song_lines.items() if i == index)
+                self.assertEqual(panel.body.get(f"{row}.0", f"{row}.end"), f"▾ {DATES[index]}   {title}")
                 body = panel.body.get("1.0", "end")
                 self.assertIn(story[lang], body)
                 if ITEMS[index]:
@@ -463,7 +468,7 @@ class CollectionPanelTest(unittest.TestCase):
             finally:
                 panel.close()
 
-    def test_external_refresh_keeps_song_scroll_but_navigation_returns_to_top(self):
+    def test_external_refresh_keeps_song_scroll_and_next_shows_the_open_story(self):
         panel = CollectionPanel(self.pet)
         self.addCleanup(panel.close)
         panel.select("songs")
@@ -483,15 +488,171 @@ class CollectionPanelTest(unittest.TestCase):
         self.assertAlmostEqual(panel.body.yview()[0], previous, delta=.001)
         self.assertIn("12", panel.summary["text"])
         panel.play.invoke()
-        self.assertEqual(panel.body.yview()[0], 0)
+        self.assertEqual((panel.song_index, panel.song_open), (1, True))
+        self._assert_at_top(panel, 1)            # the next story is at the top of the view
         scroll()
         panel.query.set("a")
         self.assertEqual(panel.body.yview()[0], 0)
         panel.clear_songs.invoke()
         scroll()
+        panel.play.invoke()
+        opened = panel.song_index
         panel.select("quotes")
         panel.select("songs")
-        self.assertEqual(panel.body.yview()[0], 0)
+        self.assertEqual(panel.song_index, opened)
+        self._assert_at_top(panel, opened)
+
+    def _assert_at_top(self, panel, index):
+        self.assertAlmostEqual(self._song_y(panel, index), int(str(panel.body["pady"])), delta=1)   # whole row visible
+
+    def _song_y(self, panel, index):
+        row = next(n for n, i in panel._song_lines.items() if i == index)
+        panel.window.update_idletasks()
+        info = panel.body.dlineinfo(f"{row}.0")
+        self.assertIsNotNone(info, "row is not on screen")
+        return info[1]
+
+    def test_colours_follow_the_member_on_show_and_stay_readable(self):
+        def luminance(color):
+            parts = [c / 65535 for c in self.pet.root.winfo_rgb(color)]
+            r, g, b = (c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in parts)
+            return .2126 * r + .7152 * g + .0722 * b
+
+        def contrast(a, b):
+            hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+
+        panel = CollectionPanel(self.pet, tab="songs")
+        self.addCleanup(panel.close)
+        seen = set()
+        for member, theme in MEMBER_THEMES.items():
+            with self.subTest(member):
+                self.pet.char_key = member                       # as when the pet changes
+                panel.refresh()
+                self.assertEqual(panel.window["bg"], theme["soft_bg"])
+                self.assertEqual(panel.play["bg"], theme["primary"])
+                self.assertEqual(panel.buttons["songs"]["bg"], theme["border"])
+                self.assertEqual(panel.body.tag_cget("song", "foreground"), theme["accent"])
+                seen.add(panel.window["bg"])
+                body = panel.body
+                pairs = [(w["fg"], w["bg"]) for w in (panel.summary, panel.hint, panel.status, panel.play,
+                                                      panel.youtube, panel.copy_song, *panel.buttons.values())]
+                pairs += [(w["activeforeground"], w["activebackground"]) for w in (panel.play, panel.youtube,
+                                                                                    *panel.buttons.values())]
+                pairs += [(body.tag_cget(tag, "foreground"), body.tag_cget(tag, "background"))
+                          for tag in ("section", "credit", "selected_track")]
+                pairs += [(body.tag_cget(tag, "foreground"), body.tag_cget("detail", "background"))
+                          for tag in ("locked", "number")]
+                for fg, bg in pairs:
+                    self.assertGreaterEqual(contrast(fg, bg), 4.5, (fg, bg))
+        self.assertEqual(len(seen), 5)
+        self.pet.char_key = "hayoung"
+        panel.view("bomi")                                       # another member's collection
+        panel.refresh()
+        self.assertEqual(panel.window["bg"], MEMBER_THEMES["bomi"]["soft_bg"])
+
+    def test_action_names_line_up_for_every_member_and_language(self):
+        """All real actions: one icon column, names at one x, no member prefix, no two alike."""
+        from app.action_frames import available_actions
+        from app.collection_panel import action_candidates
+        from app.i18n import get_member_short_name
+        from app.main import RES_ROOT
+        from app.sprites import SpriteLibrary
+        library = SpriteLibrary(RES_ROOT)
+        with patch("app.collection_panel.ui_scale", return_value=1.0):
+            panel = CollectionPanel(self.pet, tab="actions")
+        self.addCleanup(panel.close)
+        self.wait_for(lambda: panel.body.winfo_viewable() and panel.body.winfo_height() > 1)
+        panel._scan, own_icons = Mock(), 0
+        for member in MEMBER_THEMES:
+            actions = [a for a in action_candidates(library, member) if available_actions(library, member, (a,))]
+            self.assertGreater(len(actions), 100)
+            self.pet.char_key = member
+            self.pet.runtime["progression"]["members"][member] = {"affinity": 1, "days": 1, "quotes": [],
+                                                                  "actions": actions}
+            for lang in ("zh_TW", "ko", "en"):
+                with self.subTest(member=member, lang=lang):
+                    self.pet.lang = lang
+                    panel.refresh()
+                    panel._cancel_scan()
+                    panel.actions = actions
+                    panel.refresh()
+                    body, names, starts = panel.body, [], set()
+                    self.assertEqual(len(panel._action_lines), len(actions))
+                    for line in panel._action_lines:
+                        icon, name = body.get(f"{line}.0", f"{line}.end").split("\t")
+                        self.assertFalse(any(c.isalnum() for c in icon))
+                        self.assertTrue(name[0].isalnum(), name)
+                        self.assertFalse(name.startswith(get_member_short_name(member, lang) + ":"), name)
+                        self.assertNotIn("：", name)
+                        names.append(name)
+                        own_icons += icon != "▶"
+                        body.see(f"{line}.0")
+                        at = body.search("\t", f"{line}.0", f"{line}.end")
+                        starts.add(body.bbox(f"{at}+1c")[0])
+                    self.assertEqual(len(starts), 1, starts)
+                    self.assertEqual(sorted(n for n in set(names) if names.count(n) > 1), [])
+        self.assertEqual(own_icons, 11 * 3)
+
+    def test_story_unfolds_in_place_and_folds_again(self):
+        from app.song_timeline import SONGS
+        for scale in (1.0, 2.0):
+            with self.subTest(scale=scale), patch("app.collection_panel.ui_scale", return_value=scale):
+                panel = CollectionPanel(self.pet, tab="songs")
+                try:
+                    body = panel.body
+                    self.wait_for(lambda: panel._scan_id is None and body.winfo_viewable() and body.winfo_height() > 1)
+
+                    def click(index):
+                        row = next(n for n, i in panel._song_lines.items() if i == index)
+                        x, y, w, h = body.bbox(f"{row}.6")
+                        # Far enough apart in time that Tk does not see a double click.
+                        self.clock = getattr(self, "clock", 0) + 2000
+                        body.event_generate("<Motion>", x=x + 1, y=y + h // 2, time=self.clock)
+                        body.event_generate("<Button-1>", x=x + 1, y=y + h // 2, time=self.clock)
+                        body.event_generate("<ButtonRelease-1>", x=x + 1, y=y + h // 2, time=self.clock)
+
+                    def visible_rows():
+                        panel.window.update_idletasks()
+                        return [i for n, i in panel._song_lines.items() if body.dlineinfo(f"{n}.0")]
+
+                    # Middle of the list: the open story above folds, the clicked row does not move.
+                    row = next(n for n, i in panel._song_lines.items() if i == 80)
+                    body.yview(f"{row}.0")
+                    body.yview_scroll(-round(40 * scale), "pixels")
+                    before = self._song_y(panel, 80)
+                    click(80)
+                    self.assertEqual((panel.song_index, panel.song_open), (80, True))
+                    self.assertLessEqual(self._song_y(panel, 80), before)
+                    self.assertIn(SONGS[80][2][self.pet.lang], body.get("1.0", "end"))
+                    self.assertNotIn(SONGS[0][2][self.pet.lang], body.get("1.0", "end"))
+                    at = self._song_y(panel, 80)
+                    click(80)
+                    self.assertFalse(panel.song_open)
+                    self.assertAlmostEqual(self._song_y(panel, 80), at, delta=1)
+                    self.assertNotIn(SONGS[80][2][self.pet.lang], body.get("1.0", "end"))
+                    self.assertFalse(panel.youtube.winfo_manager())   # no story open, no link
+                    self.assertFalse(body.tag_ranges("detail"))
+
+                    # Bottom row of the view: the story is brought into view, its row stays visible.
+                    low = visible_rows()[-2]
+                    click(low)
+                    self.assertGreaterEqual(self._song_y(panel, low), int(str(body["pady"])))
+                    row = next(n for n, i in panel._song_lines.items() if i == low)
+                    self.assertIsNotNone(body.dlineinfo(f"{row + 1}.0"))
+                    # The last entry of the whole list can be opened and folded too.
+                    body.yview_moveto(1)
+                    last = panel.song_matches[-1]
+                    self._song_y(panel, last)
+                    click(last)
+                    self.assertTrue(panel.song_open)
+                    self._song_y(panel, last)
+                    click(last)
+                    self.assertFalse(panel.song_open)
+                    panel.play.invoke()                              # next opens again, from the start
+                    self.assertEqual((panel.song_index, panel.song_open), (0, True))
+                finally:
+                    panel.close()
 
     def test_filter_jump_and_clear(self):
         from app.song_timeline import DATES
@@ -514,11 +675,12 @@ class CollectionPanelTest(unittest.TestCase):
         line, target = list(panel._song_lines.items())[-1]
         panel.body.see(f"{line}.0")
         self.wait_for(lambda: panel.body.bbox(f"{line}.0"))
+        before = self._song_y(panel, target)
         x, y, _, _ = panel.body.bbox(f"{line}.0")
         panel.body.event_generate("<Motion>", x=x+1, y=y+1)
         panel.body.event_generate("<Button-1>", x=x+1, y=y+1)
         self.assertEqual(panel.song_index, target)
-        self.assertEqual(panel.body.yview()[0], 0)
+        self.assertLessEqual(self._song_y(panel, target), before)
         panel.select("actions")
         self.assertFalse(panel.filters.winfo_manager())
         self.assertFalse(self.pet.runtime["progression"]["members"])
@@ -693,14 +855,14 @@ class CollectionPanelTest(unittest.TestCase):
         body = panel.body
         self.assertIn("기적 같은 이야기 (Miracle)（奇蹟般的故事）", body.get("1.0", "end"))
         self.assertEqual(len(body.tag_ranges("credit")), 8)  # two badges each for album and vocal track
-        date = body.tag_ranges("jump")[0]
+        date = "1.2"          # after the fold marker
         self.assertIn("date", body.tag_names(date))
         self.assertEqual(str(body.tag_cget("date", "underline")), "0")
-        self.assertIn("song", body.tag_names(f"{date}+13c"))
+        self.assertIn("song", body.tag_names(f"{date}+15c"))
         panel.clear_songs.invoke()
         line, target = list(panel._song_lines.items())[1]
-        self.assertIn("title", body.tag_names(f"{line}.13"))
-        self._click_text(body, f"{line}.13")
+        self.assertIn("title", body.tag_names(f"{line}.15"))
+        self._click_text(body, f"{line}.15")
         self.assertEqual(panel.song_index, target)
 
     def test_official_links_only_open_on_click_and_copy_the_selected_original_track(self):

@@ -18,8 +18,10 @@ from app.official_mv_links import OFFICIAL_CHANNEL_URL, lookup_official_mv, open
 from app.paths import resource_dir
 from app.platform.win32 import ui_scale
 from app.resource_store import open_resource_image
+from app.status_card import MEMBER_THEMES
 
 log = logging.getLogger(__name__)
+INK, MUTED = "#43363f", "#6d616a"     # text; everything else takes the shown member's colours
 
 
 def _apply_window_icon(win):
@@ -66,13 +68,28 @@ def action_candidates(library, member):
     return sorted(names)
 
 
+def action_row(action, member, lang):
+    """(icon, name) for the list: signature moves bring their own icon, others get the play mark.
+
+    Menus write "🥞 Namjoo: Chef Pancake Flip"; here the member is already in the heading.
+    """
+    icon, name = "▶", get_action_label(action, lang, member)
+    head, _, rest = name.partition(" ")
+    if rest and not any(c.isalnum() for c in head):
+        icon, name = head, rest
+        for mark in ("：", ": "):
+            name = name.removeprefix(get_member_short_name(member, lang) + mark)
+    return icon, name
+
+
 def action_label(action, member, lang):
-    return get_action_label(action, lang, member)
+    return action_row(action, member, lang)[1]
 
 
 class CollectionPanel:
     _closed = False
     _viewing = None
+    _theme_member = None
 
     def __init__(self, pet, tab=None, member=None):
         self.pet = pet
@@ -81,6 +98,7 @@ class CollectionPanel:
         self.view(member)
         self.tab = tab if tab in ("quotes", "actions", "songs") else "quotes"
         self.song_index = 0
+        self.song_open = True      # its story is unfolded under its own row
         self.song_matches = []
         self._song_page = None
         self._song_url = None
@@ -122,22 +140,21 @@ class CollectionPanel:
                 x = pet.x + pet.width + px(12)
             x, y = area.clamp(x, y, width + frame_width, height + frame_height)
         win.geometry(f"{width}x{height}+{x}+{y}")
-        bg, ink, accent = "#fff5f8", "#593549", "#a42b61"
         font = ("Microsoft JhengHei UI", -px(14))
-        win.configure(bg=bg, padx=px(18), pady=px(14))
-        self.summary = tk.Label(win, font=(font[0], -px(18), "bold"), bg=bg, fg=accent)
+        win.configure(padx=px(18), pady=px(14))
+        self.summary = tk.Label(win, font=(font[0], -px(18), "bold"))
         self.summary.pack(anchor="w")
-        self.hint = tk.Label(win, font=font, bg=bg, fg=ink, justify="left", wraplength=px(416))
+        self.hint = tk.Label(win, font=font, fg=INK, justify="left", wraplength=px(416))
         self.hint.pack(anchor="w", pady=px(8))
-        tabs = tk.Frame(win, bg=bg)
+        self._tabs = tabs = tk.Frame(win)
         tabs.pack(fill="x", pady=px(6))
         self.buttons = {}
         for tab in ("quotes", "actions", "songs"):
-            button = tk.Button(tabs, font=font, relief="flat", pady=px(5), fg=ink, activebackground="#ffcfe1",
+            button = tk.Button(tabs, font=font, relief="flat", pady=px(5), fg=INK, activeforeground=INK,
                                command=lambda key=tab: self.select(key))
             button.pack(side="left", fill="x", expand=True)
             self.buttons[tab] = button
-        self.filters = tk.Frame(win, bg=bg)
+        self.filters = tk.Frame(win)
         self._filter_pady = px(3)
         self.year = ttk.Combobox(self.filters, width=9, state="readonly", font=font)
         self.year.pack(side="left")
@@ -147,57 +164,88 @@ class CollectionPanel:
         self.topic.bind("<<ComboboxSelected>>", self._filter_songs)
         self.query = tk.StringVar(win)
         self.clear_songs = tk.Button(self.filters, text="×", font=font, command=self._clear_songs,
-                                     relief="flat", bg="#f2e7ec", fg=ink, activebackground="#ffcfe1")
+                                     relief="flat", fg=INK, activeforeground=INK)
         self.clear_songs.pack(side="right")
-        self.search = tk.Entry(self.filters, width=8, textvariable=self.query, font=font, fg=ink)
+        self.search = tk.Entry(self.filters, width=8, textvariable=self.query, font=font, fg=INK)
         self.search.pack(side="left", fill="x", expand=True, padx=px(6))
         self._query_trace = self.query.trace_add("write", self._filter_songs)
-        self.footer = tk.Frame(win, bg=bg)
+        self.footer = tk.Frame(win)
         self.footer.pack(side="bottom", pady=(px(10), 0))
-        self.play = tk.Button(self.footer, font=font, bg=accent, fg="white", relief="flat",
-                              activebackground="#80204b", activeforeground="white",
+        self.play = tk.Button(self.footer, font=font, fg="white", relief="flat", activeforeground="white",
                               padx=px(10), pady=px(5), command=self.discover)
         self.play.pack(side="right")
-        link_style = dict(font=(font[0], -px(13)), bg="#ffe1ed", fg="#83204e", relief="flat",
-                          activebackground="#ffc1da", activeforeground=ink, padx=px(7), pady=px(5))
+        link_style = dict(font=(font[0], -px(13)), relief="flat", activeforeground=INK, padx=px(7), pady=px(5))
         self.youtube = tk.Button(self.footer, command=self._open_youtube, **link_style)
         self.copy_song = tk.Button(self.footer, command=self._copy_song, **link_style)
-        self.status = tk.Label(win, font=font, bg=bg, fg=accent, wraplength=px(416))
+        self.status = tk.Label(win, font=font, wraplength=px(416))
         scroll = tk.Scrollbar(win)
         scroll.pack(side="right", fill="y")
         self._row_spacing = px(9)
         self._song_spacing = px(5)
-        self.body = tk.Text(win, font=font, bg="white", fg=ink, relief="flat", wrap="word",
+        self.body = tk.Text(win, font=font, bg="white", fg=INK, relief="flat", wrap="word",
                             padx=px(12), pady=px(8), spacing3=self._row_spacing, yscrollcommand=scroll.set)
         self.body.pack(fill="both", expand=True)
         small = (font[0], -px(12))
         bold = (font[0], -px(14), "bold")
-        self.body.tag_configure("locked", foreground="#825d70")
-        self.body.tag_configure("section", background="#fff0f6", foreground=accent, font=bold,
-                                spacing1=px(5), spacing3=px(5), lmargin1=px(6))
-        self.body.tag_configure("number", foreground="#94677f", font=small)
         # Wrapped lines start below the first character after "01  " or "▶  ".
         indent = tkfont.Font(root=win, font=small).measure("00\u00a0\u00a0")
+        self.body.tag_configure("locked", foreground=MUTED)
+        # An unfolded story sits under its row, indented and lightly tinted.
+        self.body.tag_configure("detail", lmargin1=px(20), lmargin2=px(20))
+        self.body.tag_configure("track_row", lmargin1=px(20), lmargin2=px(20) + indent)
+        self.body.tag_configure("section", font=bold,
+                                spacing1=px(5), spacing3=px(5), lmargin1=px(6))
+        self.body.tag_configure("number", foreground=MUTED, font=small)
         self.body.tag_configure("entry", lmargin2=indent)
-        self.body.tag_configure("action", foreground=ink, font=bold)
-        self.body.tag_configure("play_icon", foreground=accent, font=("Segoe UI Symbol", -px(13)))
-        self.body.tag_configure("song", foreground=accent, font=(font[0], -px(16), "bold"))
-        self.body.tag_configure("date", foreground="#866779", font=small, underline=False)
-        self.body.tag_configure("title", foreground=ink, font=bold)
-        self.body.tag_configure("credit", foreground="#912354", background="#ffe6f0",
-                                font=small, spacing2=px(4))
-        self.body.tag_configure("selected_track", background="#ffedf5", foreground=accent)
+        # Icons share one column, so every name starts at the same place.
+        self.body.tag_configure("action_row", tabs=(px(26),), lmargin2=px(26))
+        self.body.tag_configure("action", foreground=INK, font=bold)
+        self.body.tag_configure("play_icon", font=("Segoe UI Symbol", -px(13)))
+        self.body.tag_configure("own_icon", font=("Segoe UI Emoji", -px(14)))
+        self.body.tag_configure("fold", font=("Segoe UI Symbol", -px(17)))
+        self.body.tag_configure("song", font=(font[0], -px(16), "bold"))
+        self.body.tag_configure("date", foreground=MUTED, font=small, underline=False)
+        self.body.tag_configure("title", foreground=INK, font=bold)
+        self.body.tag_configure("credit", font=small, spacing2=px(4))
+        self.body.tag_configure("selected_track")
         self.body.tag_bind("track", "<Button-1>", self._select_track)
-        self.body.tag_configure("jump_hover", background="#fff0f6")
+        self.body.tag_configure("jump_hover")
         for tag in ("jump", "action"):
             self.body.tag_bind(tag, "<Enter>", self._hover_row)
             self.body.tag_bind(tag, "<Motion>", self._hover_row)
             self.body.tag_bind(tag, "<Leave>", self._clear_hover)
-        self.body.tag_bind("jump", "<Button-1>", self._jump_song)
+        self.body.tag_bind("jump", "<Button-1>", self._toggle_song)
+        self.body.tag_bind("jump", "<Double-Button-1>", lambda _: "break")   # a double click is one click
         self.body.tag_bind("action", "<Button-1>", self._click_action)
         scroll.configure(command=self.body.yview)
         self.refresh()
         win.deiconify()
+
+    def _apply_theme(self, member):
+        """The colours of the member on show, as in the other panels."""
+        if self._theme_member == member:
+            return
+        self._theme_member = member
+        theme = MEMBER_THEMES.get(member, MEMBER_THEMES["chorong"])
+        bg, accent, soft, tint = theme["soft_bg"], theme["accent"], theme["pill_fill"], theme["header_fill"]
+        strong = theme["border"]
+        self._tab_bg = (tint, strong)            # other tab, current tab
+        for widget in (self.window, self._tabs, self.filters, self.footer, self.hint):
+            widget.configure(bg=bg)
+        for label in (self.summary, self.status):
+            label.configure(bg=bg, fg=accent)
+        for button in (*self.buttons.values(), self.clear_songs):
+            button.configure(bg=tint, activebackground=strong)
+        self.play.configure(bg=theme["primary"], activebackground=accent)
+        for link in (self.youtube, self.copy_song):
+            link.configure(bg=tint, fg=accent, activebackground=strong)
+        for tag in ("section", "play_icon", "own_icon", "fold", "song", "credit", "selected_track"):
+            self.body.tag_configure(tag, foreground=accent)
+        for tag, color in (("detail", bg), ("section", soft), ("credit", tint),
+                           ("selected_track", tint), ("jump_hover", soft)):
+            self.body.tag_configure(tag, background=color)
+        for tag in ("credit", "selected_track"):
+            self.body.tag_configure(tag, lmargincolor=bg)      # the badge colour stays off the indent
 
     def _is_closed(self):
         if getattr(self, "_closed", False) or self.pet is None:
@@ -281,6 +329,8 @@ class CollectionPanel:
         self.tab = tab
         self.refresh()
         self.body.yview_moveto(0)
+        if tab == "songs":
+            self._place_song()     # come back to the story left open
 
     def _clear_songs(self):
         if self._is_closed():
@@ -293,6 +343,7 @@ class CollectionPanel:
         if self._is_closed():
             return
         if self.tab == "songs":
+            self.song_index, self.song_open = None, True      # the first match
             self.refresh()
             self.body.yview_moveto(0)
 
@@ -308,13 +359,40 @@ class CollectionPanel:
             self._clear_hover(event)
             self.body.tag_add("jump_hover", f"{index} linestart", f"{index} lineend")
 
-    def _jump_song(self, event):
+    def _toggle_song(self, event):
+        """Unfold the clicked story under its own row, or fold it; the row stays under the mouse."""
         if self._is_closed():
             return
         line = int(self.body.index(f"@{event.x},{event.y}").split(".")[0])
         if line in self._song_lines:
-            self.song_index = self._song_lines[line]
-            self._filter_songs()
+            row = self.body.dlineinfo(f"{line}.0")
+            index = self._song_lines[line]
+            self.song_open = not (self.song_open and index == self.song_index)
+            self.song_index = index
+            self.refresh()
+            self._place_song(row[1] if row else 0)
+        return "break"
+
+    def _place_song(self, y=0):
+        """Scroll so the current row is ``y`` pixels down, higher if its story would not fit below."""
+        lines = list(self._song_lines)
+        line = next((n for n in lines if self._song_lines[n] == self.song_index), None)
+        if line is None:
+            return
+        start, pad = f"{line}.0", int(str(self.body["pady"]))
+        self.body.yview(start)
+        self.body.update_idletasks()
+        row = self.body.dlineinfo(start)
+        if row is None:
+            return
+        if self.song_open:
+            after = lines.index(line) + 1
+            end = f"{lines[after]}.0" if after < len(lines) else "end-1c"
+            height = self.body.tk.call(self.body, "count", "-update", "-ypixels", start, end)
+            height = int(height[0] if isinstance(height, tuple) else height or 0)
+            y = min(y, self.body.winfo_height() - pad - height)
+        y = max(pad, y)            # never cut off the row itself
+        self.body.yview_scroll(row[1] - y, "pixels")
 
     def _insert_credits(self, credits, lang):
         from app.song_timeline import credit_labels
@@ -371,14 +449,14 @@ class CollectionPanel:
             self._song_status("collection_copied", name=self._copy_track)
 
     def _render_songs(self, lang):
-        from app.song_timeline import DATES, ITEMS, SONGS, TOPICS, matching, track_title
+        from app.song_timeline import DATES, SONGS, TOPICS, matching
         year = self.year.get() if self.year.current() > 0 else ""
         topic_index = max(0, self.topic.current())
         query = self.query.get()
         # Progress saves refresh the summary. Leave unchanged text in place so
         # Tk's estimates for wrapped line heights cannot shift the viewport.
         filters = (lang, year, topic_index, query)
-        if self._song_page == (filters, self.song_index):
+        if self._song_page == (filters, self.song_index, self.song_open):
             return
         years = sorted({d[:4] for d in DATES}, reverse=True)
         self.year.configure(values=[t("collection_years", lang), *years])
@@ -396,49 +474,56 @@ class CollectionPanel:
         if ids:
             if self.song_index not in ids:
                 self.song_index = ids[0]
-            date = DATES[self.song_index]
-            _, title, story, *_ = SONGS[self.song_index]
-            item = ITEMS[self.song_index]
-            credit = item.credit if item else t("collection_event", lang)
-            # The verified link belongs to this release, not every track on it.
-            mv = lookup_official_mv(date, title) if item else None
-            self._song_url = mv["url"] if mv else OFFICIAL_CHANNEL_URL
-            self.youtube.configure(text=t("collection_watch_mv" if mv else "collection_channel", lang))
-            self.youtube.pack(side="left", padx=(0, self._filter_pady))
-            if item and not mv:
-                self.copy_song.configure(text=t("collection_copy_song", lang))
-                self.copy_song.pack(side="left", padx=(0, self._filter_pady))
-            self.body.insert("end", f"{date}   ·   ", "date")
-            self.body.insert("end", f"{title}\n", "song")
-            detail = f"{credit}    {ids.index(self.song_index)+1} / {len(ids)}"
-            if mv:
-                detail += f"    ·    MV   {mv['label']}"
-            elif item:
-                detail += "    ·    " + t("collection_pick_track", lang)
-            self.body.insert("end", detail + "\n", "locked")
-            if item:
-                self._insert_credits(item.member_credits, lang)
-            self.body.insert("end", story.get(lang, story["zh_TW"]) + "\n")
-            if item:
-                for n, (raw, credits) in enumerate(zip(item.tracks, item.track_credits, strict=True), 1):
-                    if not mv:
-                        self._track_lines[int(self.body.index("end-1c").split(".")[0])] = raw
-                    self.body.insert("end", f"{n:02d}   ", "number" if mv else ("number", "track"))
-                    self.body.insert("end", track_title(raw, lang) + "\n", "entry" if mv else ("entry", "track"))
-                    self._insert_credits(credits, lang)
-                if self._track_lines:
-                    self._mark_track(next(iter(self._track_lines)))
-            self.body.insert("end", t("collection_songs", lang) + "\n", "section")
             for i in ids:
+                opened = self.song_open and i == self.song_index
                 self._song_lines[int(self.body.index("end-1c").split(".")[0])] = i
+                self.body.insert("end", "▾ " if opened else "▸ ", ("jump", "fold"))
                 self.body.insert("end", f"{DATES[i]}   ", ("jump", "date"))
-                self.body.insert("end", SONGS[i][1], ("jump", "song" if i == self.song_index else "title"))
+                self.body.insert("end", SONGS[i][1], ("jump", "song" if opened else "title"))
                 self.body.insert("end", "\n")
+                if opened:
+                    start = self.body.index("end-1c")
+                    self._insert_story(i, lang)
+                    self.body.tag_add("detail", start, "end-1c")
         else:
             self.body.insert("end", t("collection_no_song", lang))
         self.body.configure(state="disabled")
         self.body.yview_moveto(scroll)
-        self._song_page = (filters, self.song_index)
+        self._song_page = (filters, self.song_index, self.song_open)
+
+    def _insert_story(self, index, lang):
+        from app.song_timeline import DATES, ITEMS, SONGS, track_title
+        ids = self.song_matches
+        _, title, story, *_ = SONGS[index]
+        item = ITEMS[index]
+        credit = item.credit if item else t("collection_event", lang)
+        # The verified link belongs to this release, not every track on it.
+        mv = lookup_official_mv(DATES[index], title) if item else None
+        self._song_url = mv["url"] if mv else OFFICIAL_CHANNEL_URL
+        self.youtube.configure(text=t("collection_watch_mv" if mv else "collection_channel", lang))
+        self.youtube.pack(side="left", padx=(0, self._filter_pady))
+        if item and not mv:
+            self.copy_song.configure(text=t("collection_copy_song", lang))
+            self.copy_song.pack(side="left", padx=(0, self._filter_pady))
+        detail = f"{credit}    {ids.index(index)+1} / {len(ids)}"
+        if mv:
+            detail += f"    ·    MV   {mv['label']}"
+        elif item:
+            detail += "    ·    " + t("collection_pick_track", lang)
+        self.body.insert("end", detail + "\n", "locked")
+        if item:
+            self._insert_credits(item.member_credits, lang)
+        self.body.insert("end", story.get(lang, story["zh_TW"]) + "\n")
+        if item:
+            for n, (raw, credits) in enumerate(zip(item.tracks, item.track_credits, strict=True), 1):
+                if not mv:
+                    self._track_lines[int(self.body.index("end-1c").split(".")[0])] = raw
+                tags = ("track_row",) if mv else ("track_row", "track")
+                self.body.insert("end", f"{n:02d}   ", ("number", *tags))
+                self.body.insert("end", track_title(raw, lang) + "\n", tags)
+                self._insert_credits(credits, lang)
+            if self._track_lines:
+                self._mark_track(next(iter(self._track_lines)))
 
     def _cancel_status_check(self):
         if getattr(self, "_status_id", None) is not None:
@@ -522,7 +607,9 @@ class CollectionPanel:
             ids = self.song_matches
             if ids:
                 self.song_index = ids[(ids.index(self.song_index) + 1) % len(ids)]
-                self._filter_songs()
+                self.song_open = True
+                self.refresh()
+                self._place_song()
         elif self.tab == "quotes":
             self._on_stage(lambda: self.pet.chat_with_pet())
         elif self.playable:
@@ -547,6 +634,8 @@ class CollectionPanel:
         if self._is_closed():
             return
         lang = self.pet.lang
+        shown = self._shown_member()
+        self._apply_theme(shown)
         progress = self.pet.runtime["progression"]
         self.window.title(t("collection", lang))
         if progress["version"] != VERSION:
@@ -556,7 +645,6 @@ class CollectionPanel:
             self.body.configure(state="disabled")
             self.play.configure(state="disabled")
             return
-        shown = self._shown_member()
         changed = self.member != shown
         if changed:
             self._cancel_scan()
@@ -578,9 +666,9 @@ class CollectionPanel:
             done = len(visible[tab])
             count = "…" if tab == "actions" and scanning else f"{done}/{len(catalog)}"
             self.buttons[tab].configure(text=f"{t('collection_' + tab, lang)} {count}",
-                                        bg="#ffcfe1" if self.tab == tab else "#f2e7ec")
+                                        bg=self._tab_bg[self.tab == tab])
         self.buttons["songs"].configure(text=t("collection_songs", lang),
-                                        bg="#ffcfe1" if songs else "#f2e7ec")
+                                        bg=self._tab_bg[songs])
         if songs:
             self._render_songs(lang)
             return
@@ -605,9 +693,10 @@ class CollectionPanel:
                 else:
                     line = int(self.body.index("end-1c").split(".")[0])
                     self._action_lines[line] = key
-                    self.body.insert("end", "▶\u00a0\u00a0", ("action", "play_icon"))
-                    self.body.insert("end", action_label(key, self.member, lang), ("action", "entry"))
-                    self.body.insert("end", "\n")
+                    icon, name = action_row(key, self.member, lang)
+                    self.body.insert("end", icon, ("action", "action_row", "play_icon" if icon == "▶" else "own_icon"))
+                    self.body.insert("end", "\t" + name, ("action", "action_row"))
+                    self.body.insert("end", "\n", "action_row")
             remaining = len(catalog) - len(known)
             self.body.insert("end", f"{t('collection_locked', lang)}    {remaining}\n", "section")
             if remaining:

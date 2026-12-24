@@ -427,6 +427,7 @@ class PersistenceBoundaryTest(unittest.TestCase):
         panel.window, panel.summary, panel.hint, panel.play, panel.body = (Mock() for _ in range(5))
         panel.body.yview.return_value = (0, 1)
         panel._scan_id = None
+        panel._apply_theme, panel._tab_bg = Mock(), ("", "")
         panel.actions = ["wave", "new_action"]
         panel.buttons = {"quotes": Mock(), "actions": Mock(), "songs": Mock()}
         rows = [{"zh": "新增", "quote_id": "new"}, {"zh": "已收集", "en": "Found", "quote_id": "visible"}]
