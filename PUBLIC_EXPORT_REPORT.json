@@ -381,7 +381,7 @@
     {
       "path": "installer/PandaDesktopPet.iss",
       "source_path": "installer/PandaDesktopPet.iss",
-      "sha256": "20416cebda5f6d925dde424a3559dd8458f59bd4ac1c349e82830d13ab27308a"
+      "sha256": "326aff9002c9f69ac2550b2a3665326e1f5deda422ff49ba25f91b5082dc758c"
     },
     {
       "path": "requirements-build.txt",
